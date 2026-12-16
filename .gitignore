@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+
+# Environments & Secrets
+.env
+.env.local
+.venv/
+venv/
+
+# Generated benchmark artifacts (keep repo clean; script regenerates on demand)
+artifacts/
+*.log

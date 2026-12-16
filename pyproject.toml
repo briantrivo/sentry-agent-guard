@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sentry-agent-guard"
+version = "0.1.0"
+description = "Trace-driven circuit breaker, semantic tool deduplication, and extractive context compaction for AI agents instrumented with Sentry Agent Tracing (sentry-sdk >= 3.0)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [
+    { name = "Brian Vo (Tri Vo)", email = "briantrivo@users.noreply.github.com" }
+]
+dependencies = [
+    "sentry-sdk>=3.1.0,<4.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
