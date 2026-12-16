@@ -1,15 +1,7 @@
-> **[CHỈ DẪN XUẤT BẢN CHO SẾP TRÍ — XÓA KHUNG NÀY TRƯỚC KHI BẤM PUBLISH TRÊN DEV.TO]**
+> **[TRẠNG THÁI BÀI SENTRY: ĐÃ BẮN TRACE THẬT & NHÚNG ĐỦ 3 ẢNH SENTRY DASHBOARD — SẴN SÀNG PUBLISH TRÊN DEV.TO]**
 >
-> 1. **Bước 1 (30 giây — Lấy DSN miễn phí & bắn trace thật lên Sentry Cloud):**
->    - Đăng nhập [sentry.io](https://sentry.io) (Free Developer Plan có sẵn AI Agent Monitoring), tạo project Python mới và copy `SENTRY_DSN`.
->    - Chạy tại `d:\AGENT OHANA\sentry-agent-tracing-2026\`:
->      ```powershell
->      $env:SENTRY_DSN="https://<your-public-key>@o<org>.ingest.us.sentry.io/<project-id>"
->      python scripts/benchmark_trace.py
->      ```
-> 2. **Bước 2 (Chụp 2–3 ảnh thật từ Sentry Dashboard & dán vào các chỗ `[INSERT SCREENSHOT ...]` bên dưới):**
->    - Mở Sentry -> **Insights -> AI -> AI Agents** (`BountyTriageAgent`), **AI Spans / Trace View** (chụp trace `conv_bounty_buggy_001` vs `conv_bounty_guarded_001`), và **Conversations**.
->    - Chèn ảnh chụp màn hình thật vào đúng 3 placeholder bên dưới, giữ nguyên tag `#devchallenge` và `#sentrychallenge` ở header DEV.to, rồi Publish trước **`2026-12-28 14:59 VN`** (`2026-12-27 23:59 PST`).
+> - Đã bắn trực tiếp cả 2 trace lên `briantrivo.sentry.io` (`sentry-agent-guard` Python SDK `3.1.0`): Buggy `92fa05a6138c4322bd5f760cf58a0ea8` (`628.74ms`, `74,971` tokens) vs Guarded `8a22a06237874dc5a92981b6701a82b0` (`139.63ms`, `1,772` tokens, `-97.6%`).
+> - Xóa khung ghi chú đầu này khi dán lên [dev.to/new](https://dev.to/new), giữ tag `#devchallenge` và `#sentrychallenge` rồi bấm **Publish** trước **`2026-12-28 14:59 VN`** (`2026-12-27 23:59 PST`).
 
 ---
 
@@ -33,7 +25,7 @@ Given a target program, the agent orchestrates three tools in a multi-turn loop:
 2. `fetch_live_submissions_feed(tag, page)` — checks live submission volume on a rate-limited pagination endpoint.
 3. `evaluate_submission_ev(prize_pool_usd, winner_slots, entry_cost_usd)` — computes expected value and emits a structured `GO / NO-GO` decision (`HIGH_PRIORITY_BUILD`).
 
-The catch? My initial naive agent loop looked completely fine in standard stdout logs—it returned `GO | HIGH_PRIORITY_BUILD` every run—yet quietly burned **74,971 tokens** and **610.31 ms** for a single 3-tool triage!
+The catch? My initial naive agent loop looked completely fine in standard stdout logs—it returned `GO | HIGH_PRIORITY_BUILD` every run—yet quietly burned **74,971 tokens** (`$0.201`) and **628.74 ms** for a single 3-tool triage!
 
 ---
 
@@ -86,7 +78,7 @@ with sentry_sdk.start_span(
         ...
 ```
 
-> `[INSERT SCREENSHOT 1: Sentry AI Agents Dashboard showing BountyTriageAgent model calls, tool calls, and token volume]`
+![Sentry Explore AI Agents Dashboard showing BountyTriageAgent Estimated Cost $0.207, 2 Agent Runs, 12 Tool Calls, and conv_bounty_buggy_001 vs conv_bounty_guarded_001](https://raw.githubusercontent.com/briantrivo/sentry-agent-guard/main/docs/screenshots/01_sentry_ai_agents.png)
 
 ---
 
@@ -95,27 +87,27 @@ with sentry_sdk.start_span(
 When I inspected the baseline (`conv_bounty_buggy_001`) trace waterfall, three hidden bugs jumped off the screen immediately—none of which raised an unhandled exception in stdout:
 
 ```text
-Trace: bce0074c11d24890aa9b157015aac6fd | Agent: BountyTriageAgent | Conv: conv_bounty_buggy_001
+Trace: 92fa05a6138c4322bd5f760cf58a0ea8 | Agent: BountyTriageAgent | Conv: conv_bounty_buggy_001
 Hierarchy / Span                               Op                   Status   Dur(ms)   InTok  OutTok Flags
 --------------------------------------------------------------------------------------------------------------------
-invoke_agent BountyTriageAgent (buggy)         gen_ai.invoke_agent  ok        610.31       -       -
-  |- chat gpt-4o                               gen_ai.chat          ok         15.22      93      35
-  |- execute_tool fetch_program_metadata       gen_ai.execute_tool  ok         15.38       -       -
-  |- chat gpt-4o                               gen_ai.chat          ok         46.28    4665      35 TOKEN_BLOAT
-  |- execute_tool fetch_program_metadata       gen_ai.execute_tool  ok         30.48       -       -
-  |- chat gpt-4o                               gen_ai.chat          ok         48.54    9237      37 TOKEN_BLOAT
-  |- execute_tool fetch_live_submissions_feed  gen_ai.execute_tool  ok         29.42       -       - UNATTRIBUTED_ERR
-  |- chat gpt-4o                               gen_ai.chat          ok         47.86    9339      37 TOKEN_BLOAT
-  |- execute_tool fetch_live_submissions_feed  gen_ai.execute_tool  ok         30.37       -       - UNATTRIBUTED_ERR
-  |- chat gpt-4o                               gen_ai.chat          ok         47.73    9442      37 TOKEN_BLOAT
-  |- execute_tool fetch_live_submissions_feed  gen_ai.execute_tool  ok         29.34       -       - UNATTRIBUTED_ERR
-  |- chat gpt-4o                               gen_ai.chat          ok         46.01    9544      37 TOKEN_BLOAT
-  |- execute_tool fetch_live_submissions_feed  gen_ai.execute_tool  ok         30.85       -       - UNATTRIBUTED_ERR
-  |- chat gpt-4o                               gen_ai.chat          ok         46.54    9647      37 TOKEN_BLOAT
-  |- execute_tool fetch_live_submissions_feed  gen_ai.execute_tool  ok         30.53       -       - UNATTRIBUTED_ERR
-  |- chat gpt-4o                               gen_ai.chat          ok         46.70    9749      43 TOKEN_BLOAT
-  |- execute_tool evaluate_submission_ev       gen_ai.execute_tool  ok         14.48       -       -
-  |- chat gpt-4o                               gen_ai.chat          ok         46.45   11410    1547 TOKEN_BLOAT
+invoke_agent BountyTriageAgent (buggy)         gen_ai.invoke_agent  ok        628.74       -       -
+  |- chat gpt-4o                               gen_ai.chat          ok         20.33      93      35
+  |- execute_tool fetch_program_metadata       gen_ai.execute_tool  ok         29.99       -       -
+  |- chat gpt-4o                               gen_ai.chat          ok         46.48    4665      35 TOKEN_BLOAT
+  |- execute_tool fetch_program_metadata       gen_ai.execute_tool  ok         29.86       -       -
+  |- chat gpt-4o                               gen_ai.chat          ok         48.44    9237      37 TOKEN_BLOAT
+  |- execute_tool fetch_live_submissions_feed  gen_ai.execute_tool  ok         28.68       -       - UNATTRIBUTED_ERR
+  |- chat gpt-4o                               gen_ai.chat          ok         46.02    9339      37 TOKEN_BLOAT
+  |- execute_tool fetch_live_submissions_feed  gen_ai.execute_tool  ok         29.96       -       - UNATTRIBUTED_ERR
+  |- chat gpt-4o                               gen_ai.chat          ok         46.97    9442      37 TOKEN_BLOAT
+  |- execute_tool fetch_live_submissions_feed  gen_ai.execute_tool  ok         29.09       -       - UNATTRIBUTED_ERR
+  |- chat gpt-4o                               gen_ai.chat          ok         46.05    9544      37 TOKEN_BLOAT
+  |- execute_tool fetch_live_submissions_feed  gen_ai.execute_tool  ok         30.54       -       - UNATTRIBUTED_ERR
+  |- chat gpt-4o                               gen_ai.chat          ok         47.55    9647      37 TOKEN_BLOAT
+  |- execute_tool fetch_live_submissions_feed  gen_ai.execute_tool  ok         30.65       -       - UNATTRIBUTED_ERR
+  |- chat gpt-4o                               gen_ai.chat          ok         47.79    9749      43 TOKEN_BLOAT
+  |- execute_tool evaluate_submission_ev       gen_ai.execute_tool  ok         14.13       -       -
+  |- chat gpt-4o                               gen_ai.chat          ok         47.06   11410    1547 TOKEN_BLOAT
 ```
 
 ### Root Causes Exposed by the Trace Waterfall
@@ -127,7 +119,7 @@ invoke_agent BountyTriageAgent (buggy)         gen_ai.invoke_agent  ok        61
 3. **Silent Unattributed Tool Errors (`status = "ok"` on failures):**
    Because the baseline caught the `HTTP 429` exception and returned an error dictionary as text, Sentry's tool spans stayed `status = "ok"`. Without inspecting the trace waterfall, error-rate dashboards looked 100% healthy!
 
-> `[INSERT SCREENSHOT 2: Sentry Trace Waterfall for conv_bounty_buggy_001 showing TOKEN_BLOAT and repeated fetch_live_submissions_feed calls]`
+![Sentry Trace Waterfall for conv_bounty_buggy_001 showing 18 spans, 628.74ms total, HTTP 429 retry loop, and 9.7K tokens on chat gpt-4o](https://raw.githubusercontent.com/briantrivo/sentry-agent-guard/main/docs/screenshots/02_sentry_trace_buggy.png)
 
 ---
 
@@ -136,7 +128,7 @@ invoke_agent BountyTriageAgent (buggy)         gen_ai.invoke_agent  ok        61
 Using the exact span evidence from Sentry, I added three composable guardrails in `src/sentry_agent_guard/guardrails.py`:
 
 1. **`ToolCircuitBreaker` (SHA-256 Semantic Deduplication & Failure Circuit Breaker):**
-   Canonicalizes `(tool_name, args)` into a deterministic SHA-256 fingerprint. When `fetch_live_submissions_feed` fails once, the span is properly marked `tool_span.status = SpanStatus.ERROR.value` with `error.type = "RateLimitError"`. On the very next retry attempt, `ToolCircuitBreaker.check()` trips in **`0.07 ms`** (`guard.circuit_breaker.tripped = True`) and feeds a compact fallback hint back to the planner instead of hitting the rate-limited endpoint 4 more times.
+   Canonicalizes `(tool_name, args)` into a deterministic SHA-256 fingerprint. When `fetch_live_submissions_feed` fails once, the span is properly marked `tool_span.status = SpanStatus.ERROR.value` with `error.type = "RateLimitError"`. On the very next retry attempt, `ToolCircuitBreaker.check()` trips in **`0.11 ms`** (`guard.circuit_breaker.tripped = True`) and feeds a compact fallback hint back to the planner instead of hitting the rate-limited endpoint 4 more times.
 2. **`ContextCompactor` (Extractive HTML/JSON Compaction):**
    Strips `<script>`, `<style>`, `<nav>`, `<footer>`, and noisy boilerplate fields (`raw_html`, `navigation_links`, `sidebar_widgets`, `debug_headers`, `full_comments_dump`), capping each tool observation to `<= 220` high-signal tokens.
 3. **`PromptHistoryManager` (Sliding-Window Compaction):**
@@ -145,19 +137,19 @@ Using the exact span evidence from Sentry, I added three composable guardrails i
 ### Post-Fix Sentry Waterfall (`conv_bounty_guarded_001`)
 
 ```text
-Trace: 8430aaf2de474ccfbcadaa9bf5f091e8 | Agent: BountyTriageAgent | Conv: conv_bounty_guarded_001
+Trace: 8a22a06237874dc5a92981b6701a82b0 | Agent: BountyTriageAgent | Conv: conv_bounty_guarded_001
 Hierarchy / Span                               Op                   Status   Dur(ms)   InTok  OutTok Flags
 --------------------------------------------------------------------------------------------------------------------
-invoke_agent BountyTriageAgent (optimized)     gen_ai.invoke_agent  ok        152.46       -       -
-  |- chat gpt-4o                               gen_ai.chat          ok         27.57      93      35
-  |- execute_tool fetch_program_metadata       gen_ai.execute_tool  ok         16.01       -       - COMPACTED
+invoke_agent BountyTriageAgent (optimized)     gen_ai.invoke_agent  ok        139.63       -       -
+  |- chat gpt-4o                               gen_ai.chat          ok         13.73      93      35
+  |- execute_tool fetch_program_metadata       gen_ai.execute_tool  ok         16.36       -       - COMPACTED
   |- chat gpt-4o                               gen_ai.chat          ok         14.47     236      37
-  |- execute_tool fetch_live_submissions_feed  gen_ai.execute_tool  error      31.28       -       - SPAN_ERROR
-  |- chat gpt-4o                               gen_ai.chat          ok         14.81     308      37
-  |- execute_tool fetch_live_submissions_feed  gen_ai.execute_tool  ok          0.07       -       - CIRCUIT_BREAKER
-  |- chat gpt-4o                               gen_ai.chat          ok         14.65     409      43
-  |- execute_tool evaluate_submission_ev       gen_ai.execute_tool  ok         15.04       -       - COMPACTED
-  |- chat gpt-4o                               gen_ai.chat          ok         14.70     492      82
+  |- execute_tool fetch_live_submissions_feed  gen_ai.execute_tool  error      30.37       -       - SPAN_ERROR
+  |- chat gpt-4o                               gen_ai.chat          ok         14.82     308      37
+  |- execute_tool fetch_live_submissions_feed  gen_ai.execute_tool  ok          0.11       -       - CIRCUIT_BREAKER
+  |- chat gpt-4o                               gen_ai.chat          ok         14.22     409      43
+  |- execute_tool evaluate_submission_ev       gen_ai.execute_tool  ok         15.76       -       - COMPACTED
+  |- chat gpt-4o                               gen_ai.chat          ok         15.67     492      82
 ```
 
 ### Before vs. After Benchmark Results
@@ -174,9 +166,9 @@ invoke_agent BountyTriageAgent (optimized)     gen_ai.invoke_agent  ok        15
 | **Output Tokens (`gen_ai.usage`)** | `1,845` | `234` | **`-87.3%`** |
 | **Total Tokens** | `74,971` | `1,772` | **`-97.6%`** |
 | **Estimated Cost (`gpt-4o`)** | `$0.201266` | `$0.006186` | **`-96.9%`** |
-| **End-to-End Latency** | `610.31 ms` | `152.46 ms` | **`-75.0%`** |
+| **End-to-End Latency** | `628.74 ms` | `139.63 ms` | **`-77.8%`** |
 
-> `[INSERT SCREENSHOT 3: Sentry Trace Waterfall / Conversations View for conv_bounty_guarded_001 showing error attribution, circuit breaker span, and 97.6% token drop]`
+![Sentry Trace Waterfall for conv_bounty_guarded_001 showing 10 spans, 139.63ms, and guard.circuit_breaker.tripped=true in 0.11ms](https://raw.githubusercontent.com/briantrivo/sentry-agent-guard/main/docs/screenshots/03_sentry_trace_guarded.png)
 
 ---
 
