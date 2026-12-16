@@ -4,6 +4,8 @@
 
 Built for the [Sentry Agent Tracing Challenge](https://dev.to/challenges/sentry-2026-12-02) on DEV Community.
 
+- **Live Interactive Trace Replay Demo:** [https://briantrivo.github.io/sentry-agent-guard/](https://briantrivo.github.io/sentry-agent-guard/) (interactive before/after span waterfall & JSON attribute inspector built from real `sentry-sdk 3.1.0` `InMemorySpanTransport` envelopes)
+
 ---
 
 ## Why This Exists
@@ -48,6 +50,8 @@ sentry-agent-guard/
 ├── .env.example
 ├── README.md
 ├── DEVTO_SUBMISSION_DRAFT.md
+├── docs/
+│   └── index.html      # Self-contained interactive Before/After Trace Replay demo (GitHub Pages)
 ├── src/sentry_agent_guard/
 │   ├── config.py       # GuardConfig and per-1M token pricing helpers
 │   ├── telemetry.py    # sentry-sdk 3.1.0 Span Streaming, InMemorySpanTransport, before_send_span, waterfall

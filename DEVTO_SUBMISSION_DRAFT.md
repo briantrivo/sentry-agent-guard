@@ -191,6 +191,7 @@ Two extras that made debugging effortless:
 
 ## Demo & Resources
 
+- **Live Interactive Trace Replay (GitHub Pages):** [briantrivo.github.io/sentry-agent-guard](https://briantrivo.github.io/sentry-agent-guard/) — click any captured `sentry-sdk 3.1.0` span in `conv_bounty_buggy_001` or `conv_bounty_guarded_001` to inspect raw `gen_ai.*` and `guard.*` attributes side-by-side.
 - **GitHub Repository:** [github.com/briantrivo/sentry-agent-guard](https://github.com/briantrivo/sentry-agent-guard)
 - **Reproduce Locally in 10 Seconds:**
   ```bash

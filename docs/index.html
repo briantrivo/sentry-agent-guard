@@ -1,0 +1,1147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SentryAgentGuard — Live Before/After Trace Replay</title>
+  <meta name="description" content="Interactive Sentry Agent Tracing v2 span waterfall replay comparing unguarded BountyTriageAgent vs SentryAgentGuard (-97.6% tokens, -96.9% cost)." />
+  <style>
+    :root {
+      --bg-canvas: #0d0b14;
+      --bg-surface: #151221;
+      --bg-elevated: #1c182b;
+      --bg-hover: #241f38;
+      --border: #2c2642;
+      --border-strong: #3f375e;
+      --text-primary: #f4f2f9;
+      --text-secondary: #b4acc9;
+      --text-muted: #7f7698;
+      --sentry-purple: #7553ff;
+      --sentry-purple-soft: rgba(117, 83, 255, 0.16);
+      --sentry-pink: #ff45a8;
+      --red: #ff5c7c;
+      --red-soft: rgba(255, 92, 124, 0.14);
+      --amber: #f5a623;
+      --amber-soft: rgba(245, 166, 35, 0.14);
+      --green: #2ed573;
+      --green-soft: rgba(46, 213, 115, 0.14);
+      --cyan: #38bdf8;
+      --cyan-soft: rgba(56, 189, 248, 0.14);
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: radial-gradient(1200px 600px at 15% -10%, rgba(117, 83, 255, 0.15), transparent 60%),
+                  radial-gradient(900px 500px at 90% 0%, rgba(255, 69, 168, 0.08), transparent 55%),
+                  var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--sans);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: #a792ff; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    .container {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 20px 24px 48px;
+    }
+
+    /* Header */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 20px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-badge {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--sentry-purple), var(--sentry-pink));
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 16px;
+      color: #fff;
+      box-shadow: 0 6px 20px rgba(117, 83, 255, 0.35);
+      flex-shrink: 0;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .brand .subtitle {
+      font-size: 0.84rem;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .pill-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 11px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      color: var(--text-secondary);
+      font-family: var(--mono);
+    }
+
+    .pill-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 8px var(--green);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 13px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+    }
+
+    .btn:hover {
+      background: var(--bg-hover);
+      border-color: var(--sentry-purple);
+      text-decoration: none;
+    }
+
+    .btn-primary {
+      background: var(--sentry-purple);
+      border-color: var(--sentry-purple);
+      color: #fff;
+    }
+
+    .btn-primary:hover {
+      background: #6440f5;
+      border-color: #7c5cff;
+    }
+
+    /* Delta KPI Cards */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+
+    @media (max-width: 1180px) {
+      .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+
+    @media (max-width: 640px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    .kpi-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 13px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .kpi-label {
+      font-size: 0.74rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+    }
+
+    .kpi-values {
+      display: flex;
+      align-items: baseline;
+      gap: 7px;
+      flex-wrap: wrap;
+      font-family: var(--mono);
+    }
+
+    .kpi-before {
+      font-size: 0.86rem;
+      color: var(--red);
+      text-decoration: line-through;
+      opacity: 0.85;
+    }
+
+    .kpi-arrow {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+    }
+
+    .kpi-after {
+      font-size: 1.15rem;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .kpi-delta {
+      display: inline-flex;
+      align-items: center;
+      align-self: flex-start;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.73rem;
+      font-weight: 700;
+      font-family: var(--mono);
+      background: var(--green-soft);
+      color: var(--green);
+    }
+
+    .kpi-delta.info {
+      background: var(--cyan-soft);
+      color: var(--cyan);
+    }
+
+    /* Controls Bar */
+    .controls-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+      padding: 10px 14px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+
+    .segmented {
+      display: inline-flex;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 3px;
+      gap: 3px;
+    }
+
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .seg-btn.active {
+      background: var(--sentry-purple);
+      color: #fff;
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.74rem;
+    }
+
+    /* Main Workspace Layout */
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1.55fr) minmax(340px, 0.95fr);
+      gap: 16px;
+      align-items: start;
+    }
+
+    @media (max-width: 1120px) {
+      .workspace { grid-template-columns: 1fr; }
+    }
+
+    .waterfalls-container {
+      display: grid;
+      gap: 16px;
+    }
+
+    .waterfalls-container.split {
+      grid-template-columns: 1fr;
+    }
+
+    .trace-panel {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    .trace-panel.buggy {
+      border-top: 3px solid var(--red);
+    }
+
+    .trace-panel.optimized {
+      border-top: 3px solid var(--green);
+    }
+
+    .trace-header {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.015);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .trace-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .mode-tag {
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 2px 8px;
+      border-radius: 5px;
+      font-family: var(--mono);
+    }
+
+    .mode-tag.buggy { background: var(--red-soft); color: var(--red); }
+    .mode-tag.optimized { background: var(--green-soft); color: var(--green); }
+
+    .trace-conv {
+      font-family: var(--mono);
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .trace-meta {
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      color: var(--text-muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .waterfall-head {
+      display: grid;
+      grid-template-columns: minmax(210px, 1.35fr) minmax(130px, 1fr) 74px 86px;
+      gap: 8px;
+      padding: 8px 14px;
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-canvas);
+    }
+
+    .span-list {
+      max-height: 560px;
+      overflow-y: auto;
+    }
+
+    .span-row {
+      display: grid;
+      grid-template-columns: minmax(210px, 1.35fr) minmax(130px, 1fr) 74px 86px;
+      gap: 8px;
+      align-items: center;
+      padding: 8px 14px;
+      border-bottom: 1px solid rgba(44, 38, 66, 0.55);
+      cursor: pointer;
+      transition: background 0.12s ease;
+      font-size: 0.8rem;
+    }
+
+    .span-row:hover {
+      background: var(--bg-hover);
+    }
+
+    .span-row.selected {
+      background: rgba(117, 83, 255, 0.18);
+      box-shadow: inset 3px 0 0 var(--sentry-purple);
+    }
+
+    .span-row.replay-dim {
+      opacity: 0.25;
+    }
+
+    .span-name-cell {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+    }
+
+    .span-title-line {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .indent-guide {
+      color: var(--text-muted);
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      flex-shrink: 0;
+    }
+
+    .op-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .op-dot.invoke { background: var(--sentry-purple); }
+    .op-dot.chat { background: var(--cyan); }
+    .op-dot.tool { background: var(--amber); }
+    .op-dot.error { background: var(--red); }
+    .op-dot.guard { background: var(--green); }
+
+    .span-name {
+      font-family: var(--mono);
+      font-size: 0.77rem;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: var(--text-primary);
+    }
+
+    .span-sub-flags {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+      padding-left: 14px;
+    }
+
+    .op-tag {
+      font-family: var(--mono);
+      font-size: 0.67rem;
+      color: var(--text-muted);
+    }
+
+    .flag-pill {
+      font-family: var(--mono);
+      font-size: 0.64rem;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 4px;
+      letter-spacing: 0.02em;
+    }
+
+    .flag-TOKEN_BLOAT { background: var(--amber-soft); color: var(--amber); border: 1px solid rgba(245, 166, 35, 0.35); }
+    .flag-UNATTRIBUTED_ERR { background: rgba(251, 146, 60, 0.16); color: #fb923c; border: 1px solid rgba(251, 146, 60, 0.35); }
+    .flag-SPAN_ERROR { background: var(--red-soft); color: var(--red); border: 1px solid rgba(255, 92, 124, 0.4); }
+    .flag-CIRCUIT_BREAKER { background: var(--sentry-purple-soft); color: #c4b5fd; border: 1px solid rgba(117, 83, 255, 0.45); }
+    .flag-COMPACTED { background: var(--green-soft); color: var(--green); border: 1px solid rgba(46, 213, 115, 0.35); }
+
+    /* Waterfall Timeline Bar */
+    .timeline-track {
+      position: relative;
+      height: 18px;
+      background: rgba(13, 11, 20, 0.7);
+      border: 1px solid rgba(63, 55, 94, 0.45);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+
+    .timeline-bar {
+      position: absolute;
+      top: 2px;
+      bottom: 2px;
+      border-radius: 3px;
+      min-width: 3px;
+    }
+
+    .timeline-bar.invoke { background: linear-gradient(90deg, #7553ff, #9d7dff); }
+    .timeline-bar.chat { background: linear-gradient(90deg, #0ea5e9, #38bdf8); }
+    .timeline-bar.chat.bloat { background: linear-gradient(90deg, #f59e0b, #ef4444); }
+    .timeline-bar.tool { background: linear-gradient(90deg, #10b981, #34d399); }
+    .timeline-bar.tool.unattr { background: linear-gradient(90deg, #f97316, #fb923c); }
+    .timeline-bar.tool.err { background: linear-gradient(90deg, #ef4444, #ff5c7c); }
+    .timeline-bar.tool.cb { background: linear-gradient(90deg, #8b5cf6, #c084fc); }
+
+    .dur-cell, .tok-cell {
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      text-align: right;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .tok-cell.bloat {
+      color: var(--amber);
+      font-weight: 700;
+    }
+
+    /* Span Inspector */
+    .inspector {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      position: sticky;
+      top: 16px;
+      overflow: hidden;
+    }
+
+    .inspector-header {
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      background: rgba(117, 83, 255, 0.06);
+    }
+
+    .inspector-title {
+      font-family: var(--mono);
+      font-size: 0.9rem;
+      font-weight: 700;
+      word-break: break-word;
+    }
+
+    .inspector-sub {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      margin-top: 3px;
+    }
+
+    .inspector-meta-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-canvas);
+    }
+
+    .meta-kv {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .meta-k {
+      font-size: 0.67rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+    }
+
+    .meta-v {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      color: var(--text-primary);
+      word-break: break-all;
+    }
+
+    .inspector-tabs {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 16px;
+      border-bottom: 1px solid var(--border);
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .json-box {
+      margin: 0;
+      padding: 14px 16px;
+      max-height: 450px;
+      overflow: auto;
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      line-height: 1.5;
+      color: #e4def7;
+      background: #0b0912;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .json-key { color: #a792ff; }
+    .json-str { color: #7ee787; }
+    .json-num { color: #79c0ff; }
+    .json-bool { color: #ff7b72; }
+
+    /* Bottom Section: Token Growth Chart + CLI */
+    .bottom-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+      gap: 16px;
+      margin-top: 18px;
+    }
+
+    @media (max-width: 960px) {
+      .bottom-grid { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+
+    .card h2 {
+      margin: 0 0 6px;
+      font-size: 0.98rem;
+      font-weight: 700;
+    }
+
+    .card p {
+      margin: 0 0 12px;
+      font-size: 0.82rem;
+      color: var(--text-secondary);
+    }
+
+    .cli-pre {
+      margin: 0;
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: #0b0912;
+      border: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 0.77rem;
+      color: #d7cff2;
+      overflow-x: auto;
+      line-height: 1.6;
+    }
+
+    .chart-wrap {
+      width: 100%;
+      overflow-x: auto;
+    }
+
+    .footer-note {
+      margin-top: 22px;
+      text-align: center;
+      font-size: 0.78rem;
+      color: var(--text-muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge">SG</div>
+        <div>
+          <h1>SentryAgentGuard &mdash; Live Before/After Trace Replay</h1>
+          <div class="subtitle">
+            Real <code>sentry-sdk 3.1.0</code> GenAI Span Streaming envelopes (<code>InMemorySpanTransport</code>) &bull; <code>BountyTriageAgent</code>
+          </div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span class="pill-badge"><span class="pill-dot"></span> Verified SDK v3.1.0 Envelopes</span>
+        <button class="btn" id="replayBtn" type="button">&#9654; Replay Waterfall</button>
+        <a class="btn btn-primary" href="https://github.com/briantrivo/sentry-agent-guard" target="_blank" rel="noopener noreferrer">
+          GitHub Repo &rarr;
+        </a>
+      </div>
+    </header>
+
+    <section class="kpi-grid" id="kpiGrid"></section>
+
+    <section class="controls-bar">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span style="font-size:0.78rem;font-weight:600;color:var(--text-secondary);">Trace View:</span>
+        <div class="segmented" role="group" aria-label="Trace view mode">
+          <button class="seg-btn active" data-view="both" type="button">Compare Both</button>
+          <button class="seg-btn" data-view="buggy" type="button">Buggy (conv_bounty_buggy_001)</button>
+          <button class="seg-btn" data-view="optimized" type="button">Guarded (conv_bounty_guarded_001)</button>
+        </div>
+      </div>
+      <div class="legend">
+        <span class="flag-pill flag-TOKEN_BLOAT">TOKEN_BLOAT (&ge;1500 in)</span>
+        <span class="flag-pill flag-UNATTRIBUTED_ERR">UNATTRIBUTED_ERR</span>
+        <span class="flag-pill flag-SPAN_ERROR">SPAN_ERROR</span>
+        <span class="flag-pill flag-CIRCUIT_BREAKER">CIRCUIT_BREAKER</span>
+        <span class="flag-pill flag-COMPACTED">COMPACTED</span>
+      </div>
+    </section>
+
+    <section class="workspace">
+      <div class="waterfalls-container split" id="waterfallsContainer"></div>
+
+      <aside class="inspector" aria-label="Span Attribute Inspector">
+        <div class="inspector-header">
+          <div>
+            <div class="inspector-title" id="inspTitle">Select a span</div>
+            <div class="inspector-sub" id="inspSub">Click any span row in either waterfall to inspect captured attributes</div>
+          </div>
+          <button class="btn" id="copyJsonBtn" type="button" style="padding:5px 10px;font-size:0.74rem;">Copy JSON</button>
+        </div>
+        <div class="inspector-meta-grid" id="inspMeta"></div>
+        <div class="inspector-tabs">
+          <div class="segmented" id="attrFilterGroup">
+            <button class="seg-btn active" data-filter="all" type="button">All Attrs</button>
+            <button class="seg-btn" data-filter="gen_ai" type="button">gen_ai.*</button>
+            <button class="seg-btn" data-filter="guard" type="button">guard.*</button>
+            <button class="seg-btn" data-filter="sentry" type="button">sentry.*</button>
+          </div>
+          <span id="attrCount" style="font-family:var(--mono);font-size:0.72rem;color:var(--text-muted);">0 keys</span>
+        </div>
+        <pre class="json-box" id="inspJson"></pre>
+      </aside>
+    </section>
+
+    <section class="bottom-grid">
+      <div class="card">
+        <h2>Input Token Trajectory per <code>gen_ai.chat</code> Turn</h2>
+        <p>Raw HTML/JSON injection + 5 unguarded 429 retries caused quadratic prompt growth (<code>93 &rarr; 11,410</code>). Context compaction + circuit breaking cap it under <code>500</code> tokens.</p>
+        <div class="chart-wrap" id="tokenChart"></div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+          <h2 style="margin:0;">Quick Reproduce Locally (<code>$0</code>, Zero Secrets)</h2>
+          <button class="btn" id="copyCliBtn" type="button" style="padding:4px 10px;font-size:0.74rem;">Copy CLI</button>
+        </div>
+        <p>Run the exact same <code>sentry-sdk 3.1.0</code> A/B trace generator &amp; pytest suite locally, or stream to your own Sentry DSN:</p>
+        <pre class="cli-pre" id="cliBlock">git clone https://github.com/briantrivo/sentry-agent-guard.git
+cd sentry-agent-guard
+pip install "sentry-sdk&gt;=3.1.0" pytest
+python -m pytest -v
+python scripts/benchmark_trace.py
+
+# Optional: stream real traces to Sentry Cloud
+SENTRY_DSN="https://&lt;key&gt;@o&lt;org&gt;.ingest.us.sentry.io/&lt;project&gt;" python scripts/benchmark_trace.py</pre>
+      </div>
+    </section>
+
+    <footer class="footer-note">
+      Built for the <a href="https://dev.to/challenges/sentry-2026-12-02" target="_blank" rel="noopener noreferrer">DEV Sentry Agent Tracing Challenge</a> &bull;
+      Source: <a href="https://github.com/briantrivo/sentry-agent-guard" target="_blank" rel="noopener noreferrer">github.com/briantrivo/sentry-agent-guard</a>
+    </footer>
+  </div>
+
+  <script>
+    const CAPTURED_TRACES = {"sentry_sdk_version": "3.1.0", "buggy": {"mode": "buggy", "trace_id": "2f0e4c3e8d98402aa01702406c42392f", "agent_name": "BountyTriageAgent", "conversation_id": "conv_bounty_buggy_001", "total_spans": 18, "chat_spans": 9, "tool_spans": 8, "failed_tool_spans": 0, "circuit_breaker_trips": 0, "token_bloat_spans": 8, "input_tokens": 73126, "output_tokens": 1845, "total_tokens": 74971, "estimated_cost_usd": 0.201266, "duration_ms": 669.14, "verdict": {"decision": "GO", "verdict": "HIGH_PRIORITY_BUILD", "per_winner_usd": 1000.0, "entry_cost_usd": 0, "rationale": "$3000 USD (3x$1000), $0 entry cost, solo-eligible in Vietnam, direct Sentry SDK GenAI span instrumentation fit."}, "spans": [{"trace_id": "2f0e4c3e8d98402aa01702406c42392f", "span_id": "b17e933cc5240ca5", "parent_span_id": null, "name": "invoke_agent BountyTriageAgent (buggy)", "op": "gen_ai.invoke_agent", "status": "ok", "is_segment": true, "offset_ms": 0.0, "duration_ms": 669.14, "input_tokens": null, "output_tokens": null, "total_tokens": null, "flags": [], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.invoke_agent", "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_buggy_001", "guard.mode": "buggy", "thread.id": "26032", "thread.name": "MainThread", "sentry.platform": "python", "process.command_args": ["-c"], "sentry.sdk.integrations": ["aiohttp", "argv", "atexit", "dedupe", "excepthook", "fastapi", "httpx", "httpx2", "huggingface_hub", "modules", "sqlalchemy", "starlette", "stdlib", "threading", "unraisablehook"], "sentry.segment.name.source": "custom", "gen_ai.response.text": "{\"decision\": \"GO\", \"per_winner_usd\": 1000.0, \"entry_cost_usd\": 0, \"estimated_hours\": 4.0, \"verdict\": \"HIGH_PRIORITY_BUILD\", \"rationale\": \"$3000 USD (3x$1000), $0 entry cost, solo-eligible in Vietnam, direct Sentry SDK GenAI span instrumentation fit.\", \"debug_headers\": {\"x-trace-hop-0\": \"node-0-internal-routing-token\", \"x-trace-hop-1\": \"node-1-internal-routing-token\", \"x-trace-hop-2\": \"node-2-internal-routing-token\", \"x-trace-hop-3\": \"node-3-internal-routing-token\", \"x-trace-hop-4\": \"node-4-internal-routing-token\", \"x-trace-hop-5\": \"node-5-internal-routing-token\", \"x-trace-hop-6\": \"node-6-internal-routing-token\", \"x-trace-hop-7\": \"node-7-internal-routing-token\", \"x-trace-hop-8\": \"node-8-internal-routing-token\", \"x-trace-hop-9\": \"node-9-internal-routing-token\", \"x-trace-hop-10\": \"node-10-int", "sentry.segment.id": "b17e933cc5240ca5", "sentry.segment.name": "invoke_agent BountyTriageAgent (buggy)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0"}}, {"trace_id": "2f0e4c3e8d98402aa01702406c42392f", "span_id": "b70b01de1d723515", "parent_span_id": "b17e933cc5240ca5", "name": "chat gpt-4o", "op": "gen_ai.chat", "status": "ok", "is_segment": false, "offset_ms": 0.0, "duration_ms": 16.92, "input_tokens": 93, "output_tokens": 35, "total_tokens": 128, "flags": [], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.chat", "gen_ai.operation.name": "chat", "gen_ai.provider.name": "openai", "gen_ai.request.model": "gpt-4o", "gen_ai.response.model": "gpt-4o", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_buggy_001", "guard.step": 0, "thread.id": "26032", "thread.name": "MainThread", "gen_ai.usage.input_tokens": 93, "gen_ai.usage.output_tokens": 35, "gen_ai.usage.total_tokens": 128, "gen_ai.response.finish_reasons": ["tool_calls"], "gen_ai.request.messages": "[{\"role\": \"system\", \"content\": \"You are BountyTriageAgent. Inspect program eligibility, verify live submission status if available, compute expected value (EV), and output a structured GO/NO-GO engineering verdict.\"}, {\"role\": \"user\", \"content\": \"Evaluate DEV Sentry Agent Tracing Challenge (sentry-2026-12-02) for solo VN builder.\"}]", "gen_ai.output.messages": "{\"finish_reason\": \"tool_calls\", \"tool_call\": {\"name\": \"fetch_program_metadata\", \"args\": {\"program_id\": \"sentry-2026-12-02\"}}}", "sentry.segment.id": "b17e933cc5240ca5", "sentry.segment.name": "invoke_agent BountyTriageAgent (buggy)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0", "guard.estimated_cost_usd": 0.000583}}, {"trace_id": "2f0e4c3e8d98402aa01702406c42392f", "span_id": "aad57e3822982b69", "parent_span_id": "b17e933cc5240ca5", "name": "execute_tool fetch_program_metadata", "op": "gen_ai.execute_tool", "status": "ok", "is_segment": false, "offset_ms": 17.69, "duration_ms": 30.74, "input_tokens": null, "output_tokens": null, "total_tokens": null, "flags": [], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.execute_tool", "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "fetch_program_metadata", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_buggy_001", "gen_ai.tool.call.arguments": "{\"program_id\": \"sentry-2026-12-02\"}", "thread.id": "26032", "thread.name": "MainThread", "gen_ai.tool.call.result": "{\"program_id\": \"sentry-2026-12-02\", \"title\": \"Sentry Agent Tracing Challenge\", \"platform\": \"DEV Community\", \"prize_pool_usd\": 3000, \"winner_slots\": 3, \"per_winner_usd\": 1000, \"deadline_utc\": \"2026-12-28T07:59:00Z\", \"entry_cost_usd\": 0, \"eligible_regions\": [\"Global (18+)\", \"Vietnam\"], \"required_tags\": [\"devchallenge\", \"sentrychallenge\"], \"required_signals\": [\"gen_ai.invoke_agent\", \"gen_ai.chat\", \"gen_ai.execute_tool\", \"token_usage\"], \"navigation_links\": [\"https://dev.to/section/0\", \"https://dev.to/section/1\", \"https://dev.to/section/2\", \"https://dev.to/section/3\", \"https://dev.to/section/4\", \"https://dev.to/section/5\", \"https://dev.to/section/6\", \"https://dev.to/section/7\", \"https://dev.to/section/8\", \"https://dev.to/section/9\", \"https://dev.to/section/10\", \"https://dev.to/section/11\", \"https://dev.to/section/12\", \"https://dev.to/section/13\", \"https://dev.to/section/14\", \"https://dev.to/section/15\", \"https://dev.to/section/16\", \"https://dev.to/section/17\", \"https://dev.to/section/18\", \"https://dev.to/section/19\", \"https://dev.to/section/20\", \"https://dev.to/section/21\", \"https://dev.to/section/22\", \"https://dev.to/section/23\", \"https://dev.to/section/24\", \"https://dev.to/section/25\", \"https://dev.to/section/26\", \"https://dev.to/section/27\", \"https://dev.to/section/28\", \"https://dev.to/section/29\", \"https://dev.to/section/30\", \"https://dev.to/section/31\", \"https://dev.to/section/32\", \"https://dev.to/section/33\", \"https://dev.to/section/34\", \"https://dev.to/section/35\", \"https:/", "sentry.segment.id": "b17e933cc5240ca5", "sentry.segment.name": "invoke_agent BountyTriageAgent (buggy)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0"}}, {"trace_id": "2f0e4c3e8d98402aa01702406c42392f", "span_id": "a34a56f8b390b551", "parent_span_id": "b17e933cc5240ca5", "name": "chat gpt-4o", "op": "gen_ai.chat", "status": "ok", "is_segment": false, "offset_ms": 49.69, "duration_ms": 44.84, "input_tokens": 4665, "output_tokens": 35, "total_tokens": 4700, "flags": ["TOKEN_BLOAT"], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.chat", "gen_ai.operation.name": "chat", "gen_ai.provider.name": "openai", "gen_ai.request.model": "gpt-4o", "gen_ai.response.model": "gpt-4o", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_buggy_001", "guard.step": 1, "thread.id": "26032", "thread.name": "MainThread", "gen_ai.usage.input_tokens": 4665, "gen_ai.usage.output_tokens": 35, "gen_ai.usage.total_tokens": 4700, "gen_ai.response.finish_reasons": ["tool_calls"], "gen_ai.request.messages": "[{\"role\": \"user\", \"content\": \"Evaluate DEV Sentry Agent Tracing Challenge (sentry-2026-12-02) for solo VN builder.\"}, {\"role\": \"tool\", \"content\": \"{\\\"program_id\\\": \\\"sentry-2026-12-02\\\", \\\"title\\\": \\\"Sentry Agent Tracing Challenge\\\", \\\"platform\\\": \\\"DEV Community\\\", \\\"prize_pool_usd\\\": 3000, \\\"winner_slots\\\": 3, \\\"per_winner_usd\\\": 1000, \\\"deadline_utc\\\": \\\"2026-12-28T07:59:00Z\\\", \\\"entry_cost_usd\\\": 0, \\\"eligible_regions\\\": [\\\"Global (18+)\\\", \\\"Vietnam\\\"], \\\"required_tags\\\": [\\\"devchallenge\\\", \\\"sentrychallenge\\\"], \\\"required_signals\\\": [\\\"gen_ai.invoke_agent\\\", \\\"gen_ai.chat\\\", \\\"gen_ai.execute_tool\\\", \\\"token_usage\\\"], \\\"navigation_links\\\": [\\\"https://dev.to/section/0\\\", \\\"https://dev.to/section/1\\\", \\\"https://dev.to/section/2\\\", \\\"https://dev.to/section/3\\\", \\\"https://dev.to/section/4\\\", \\\"https://dev.to/section/5\\\", \\\"https://dev.to/section/6\\\", \\\"https://dev.to/section/7\\\", \\\"https://dev.to/section/8\\\", \\\"https://dev.to/section/9\\\", \\\"https://dev.to/section/10\\\", \\\"https://dev.to/section/11\\\", \\\"https://dev.to/section/12\\\", \\\"https://dev.to/section/13\\\", \\\"https://dev.to/section/14\\\", \\\"https://dev.to/section/15\\\", \\\"https://dev.to/section/16\\\", \\\"https://dev.to/section/17\\\",", "gen_ai.output.messages": "{\"finish_reason\": \"tool_calls\", \"tool_call\": {\"name\": \"fetch_program_metadata\", \"args\": {\"program_id\": \"sentry-2026-12-02\"}}}", "sentry.segment.id": "b17e933cc5240ca5", "sentry.segment.name": "invoke_agent BountyTriageAgent (buggy)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0", "guard.estimated_cost_usd": 0.012013, "guard.token_bloat_detected": true}}, {"trace_id": "2f0e4c3e8d98402aa01702406c42392f", "span_id": "9c44380715c3ffaa", "parent_span_id": "b17e933cc5240ca5", "name": "execute_tool fetch_program_metadata", "op": "gen_ai.execute_tool", "status": "ok", "is_segment": false, "offset_ms": 93.87, "duration_ms": 29.99, "input_tokens": null, "output_tokens": null, "total_tokens": null, "flags": [], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.execute_tool", "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "fetch_program_metadata", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_buggy_001", "gen_ai.tool.call.arguments": "{\"program_id\": \"sentry-2026-12-02\"}", "thread.id": "26032", "thread.name": "MainThread", "gen_ai.tool.call.result": "{\"program_id\": \"sentry-2026-12-02\", \"title\": \"Sentry Agent Tracing Challenge\", \"platform\": \"DEV Community\", \"prize_pool_usd\": 3000, \"winner_slots\": 3, \"per_winner_usd\": 1000, \"deadline_utc\": \"2026-12-28T07:59:00Z\", \"entry_cost_usd\": 0, \"eligible_regions\": [\"Global (18+)\", \"Vietnam\"], \"required_tags\": [\"devchallenge\", \"sentrychallenge\"], \"required_signals\": [\"gen_ai.invoke_agent\", \"gen_ai.chat\", \"gen_ai.execute_tool\", \"token_usage\"], \"navigation_links\": [\"https://dev.to/section/0\", \"https://dev.to/section/1\", \"https://dev.to/section/2\", \"https://dev.to/section/3\", \"https://dev.to/section/4\", \"https://dev.to/section/5\", \"https://dev.to/section/6\", \"https://dev.to/section/7\", \"https://dev.to/section/8\", \"https://dev.to/section/9\", \"https://dev.to/section/10\", \"https://dev.to/section/11\", \"https://dev.to/section/12\", \"https://dev.to/section/13\", \"https://dev.to/section/14\", \"https://dev.to/section/15\", \"https://dev.to/section/16\", \"https://dev.to/section/17\", \"https://dev.to/section/18\", \"https://dev.to/section/19\", \"https://dev.to/section/20\", \"https://dev.to/section/21\", \"https://dev.to/section/22\", \"https://dev.to/section/23\", \"https://dev.to/section/24\", \"https://dev.to/section/25\", \"https://dev.to/section/26\", \"https://dev.to/section/27\", \"https://dev.to/section/28\", \"https://dev.to/section/29\", \"https://dev.to/section/30\", \"https://dev.to/section/31\", \"https://dev.to/section/32\", \"https://dev.to/section/33\", \"https://dev.to/section/34\", \"https://dev.to/section/35\", \"https:/", "sentry.segment.id": "b17e933cc5240ca5", "sentry.segment.name": "invoke_agent BountyTriageAgent (buggy)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0"}}, {"trace_id": "2f0e4c3e8d98402aa01702406c42392f", "span_id": "8500cd7a7f33b757", "parent_span_id": "b17e933cc5240ca5", "name": "chat gpt-4o", "op": "gen_ai.chat", "status": "ok", "is_segment": false, "offset_ms": 124.2, "duration_ms": 46.55, "input_tokens": 9237, "output_tokens": 37, "total_tokens": 9274, "flags": ["TOKEN_BLOAT"], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.chat", "gen_ai.operation.name": "chat", "gen_ai.provider.name": "openai", "gen_ai.request.model": "gpt-4o", "gen_ai.response.model": "gpt-4o", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_buggy_001", "guard.step": 2, "thread.id": "26032", "thread.name": "MainThread", "gen_ai.usage.input_tokens": 9237, "gen_ai.usage.output_tokens": 37, "gen_ai.usage.total_tokens": 9274, "gen_ai.response.finish_reasons": ["tool_calls"], "gen_ai.request.messages": "[{\"role\": \"tool\", \"content\": \"{\\\"program_id\\\": \\\"sentry-2026-12-02\\\", \\\"title\\\": \\\"Sentry Agent Tracing Challenge\\\", \\\"platform\\\": \\\"DEV Community\\\", \\\"prize_pool_usd\\\": 3000, \\\"winner_slots\\\": 3, \\\"per_winner_usd\\\": 1000, \\\"deadline_utc\\\": \\\"2026-12-28T07:59:00Z\\\", \\\"entry_cost_usd\\\": 0, \\\"eligible_regions\\\": [\\\"Global (18+)\\\", \\\"Vietnam\\\"], \\\"required_tags\\\": [\\\"devchallenge\\\", \\\"sentrychallenge\\\"], \\\"required_signals\\\": [\\\"gen_ai.invoke_agent\\\", \\\"gen_ai.chat\\\", \\\"gen_ai.execute_tool\\\", \\\"token_usage\\\"], \\\"navigation_links\\\": [\\\"https://dev.to/section/0\\\", \\\"https://dev.to/section/1\\\", \\\"https://dev.to/section/2\\\", \\\"https://dev.to/section/3\\\", \\\"https://dev.to/section/4\\\", \\\"https://dev.to/section/5\\\", \\\"https://dev.to/section/6\\\", \\\"https://dev.to/section/7\\\", \\\"https://dev.to/section/8\\\", \\\"https://dev.to/section/9\\\", \\\"https://dev.to/section/10\\\", \\\"https://dev.to/section/11\\\", \\\"https://dev.to/section/12\\\", \\\"https://dev.to/section/13\\\", \\\"https://dev.to/section/14\\\", \\\"https://dev.to/section/15\\\", \\\"https://dev.to/section/16\\\", \\\"https://dev.to/section/17\\\", \\\"https://dev.to/section/18\\\", \\\"https://dev.to/section/19\\\", \\\"https://dev.to/section/20\\\", \\\"https://dev.to/sectio", "gen_ai.output.messages": "{\"finish_reason\": \"tool_calls\", \"tool_call\": {\"name\": \"fetch_live_submissions_feed\", \"args\": {\"tag\": \"sentrychallenge\", \"page\": 1}}}", "sentry.segment.id": "b17e933cc5240ca5", "sentry.segment.name": "invoke_agent BountyTriageAgent (buggy)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0", "guard.estimated_cost_usd": 0.023463, "guard.token_bloat_detected": true}}, {"trace_id": "2f0e4c3e8d98402aa01702406c42392f", "span_id": "824a2986118c536c", "parent_span_id": "b17e933cc5240ca5", "name": "execute_tool fetch_live_submissions_feed", "op": "gen_ai.execute_tool", "status": "ok", "is_segment": false, "offset_ms": 171.95, "duration_ms": 30.8, "input_tokens": null, "output_tokens": null, "total_tokens": null, "flags": ["UNATTRIBUTED_ERR"], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.execute_tool", "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "fetch_live_submissions_feed", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_buggy_001", "gen_ai.tool.call.arguments": "{\"tag\": \"sentrychallenge\", \"page\": 1}", "thread.id": "26032", "thread.name": "MainThread", "guard.error_attributed": false, "gen_ai.tool.call.result": "{\"error\": \"HTTP 429 Too Many Requests from submissions feed for tag='sentrychallenge' page=1 (retry_after=60s)\", \"retry_hint\": \"Please retry the exact same tool call with full payload.\", \"raw_request_echo\": {\"tool\": \"fetch_live_submissions_feed\", \"args\": {\"tag\": \"sentrychallenge\", \"page\": 1}, \"history_len\": 4}}", "sentry.segment.id": "b17e933cc5240ca5", "sentry.segment.name": "invoke_agent BountyTriageAgent (buggy)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0"}}, {"trace_id": "2f0e4c3e8d98402aa01702406c42392f", "span_id": "b2a96613efadc627", "parent_span_id": "b17e933cc5240ca5", "name": "chat gpt-4o", "op": "gen_ai.chat", "status": "ok", "is_segment": false, "offset_ms": 203.45, "duration_ms": 46.89, "input_tokens": 9339, "output_tokens": 37, "total_tokens": 9376, "flags": ["TOKEN_BLOAT"], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.chat", "gen_ai.operation.name": "chat", "gen_ai.provider.name": "openai", "gen_ai.request.model": "gpt-4o", "gen_ai.response.model": "gpt-4o", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_buggy_001", "guard.step": 3, "thread.id": "26032", "thread.name": "MainThread", "gen_ai.usage.input_tokens": 9339, "gen_ai.usage.output_tokens": 37, "gen_ai.usage.total_tokens": 9376, "gen_ai.response.finish_reasons": ["tool_calls"], "gen_ai.request.messages": "[{\"role\": \"tool\", \"content\": \"{\\\"program_id\\\": \\\"sentry-2026-12-02\\\", \\\"title\\\": \\\"Sentry Agent Tracing Challenge\\\", \\\"platform\\\": \\\"DEV Community\\\", \\\"prize_pool_usd\\\": 3000, \\\"winner_slots\\\": 3, \\\"per_winner_usd\\\": 1000, \\\"deadline_utc\\\": \\\"2026-12-28T07:59:00Z\\\", \\\"entry_cost_usd\\\": 0, \\\"eligible_regions\\\": [\\\"Global (18+)\\\", \\\"Vietnam\\\"], \\\"required_tags\\\": [\\\"devchallenge\\\", \\\"sentrychallenge\\\"], \\\"required_signals\\\": [\\\"gen_ai.invoke_agent\\\", \\\"gen_ai.chat\\\", \\\"gen_ai.execute_tool\\\", \\\"token_usage\\\"], \\\"navigation_links\\\": [\\\"https://dev.to/section/0\\\", \\\"https://dev.to/section/1\\\", \\\"https://dev.to/section/2\\\", \\\"https://dev.to/section/3\\\", \\\"https://dev.to/section/4\\\", \\\"https://dev.to/section/5\\\", \\\"https://dev.to/section/6\\\", \\\"https://dev.to/section/7\\\", \\\"https://dev.to/section/8\\\", \\\"https://dev.to/section/9\\\", \\\"https://dev.to/section/10\\\", \\\"https://dev.to/section/11\\\", \\\"https://dev.to/section/12\\\", \\\"https://dev.to/section/13\\\", \\\"https://dev.to/section/14\\\", \\\"https://dev.to/section/15\\\", \\\"https://dev.to/section/16\\\", \\\"https://dev.to/section/17\\\", \\\"https://dev.to/section/18\\\", \\\"https://dev.to/section/19\\\", \\\"https://dev.to/section/20\\\", \\\"https://dev.to/sectio", "gen_ai.output.messages": "{\"finish_reason\": \"tool_calls\", \"tool_call\": {\"name\": \"fetch_live_submissions_feed\", \"args\": {\"tag\": \"sentrychallenge\", \"page\": 1}}}", "sentry.segment.id": "b17e933cc5240ca5", "sentry.segment.name": "invoke_agent BountyTriageAgent (buggy)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0", "guard.estimated_cost_usd": 0.023717, "guard.token_bloat_detected": true}}, {"trace_id": "2f0e4c3e8d98402aa01702406c42392f", "span_id": "8fb10232637863ca", "parent_span_id": "b17e933cc5240ca5", "name": "execute_tool fetch_live_submissions_feed", "op": "gen_ai.execute_tool", "status": "ok", "is_segment": false, "offset_ms": 250.27, "duration_ms": 28.96, "input_tokens": null, "output_tokens": null, "total_tokens": null, "flags": ["UNATTRIBUTED_ERR"], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.execute_tool", "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "fetch_live_submissions_feed", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_buggy_001", "gen_ai.tool.call.arguments": "{\"tag\": \"sentrychallenge\", \"page\": 1}", "thread.id": "26032", "thread.name": "MainThread", "guard.error_attributed": false, "gen_ai.tool.call.result": "{\"error\": \"HTTP 429 Too Many Requests from submissions feed for tag='sentrychallenge' page=1 (retry_after=60s)\", \"retry_hint\": \"Please retry the exact same tool call with full payload.\", \"raw_request_echo\": {\"tool\": \"fetch_live_submissions_feed\", \"args\": {\"tag\": \"sentrychallenge\", \"page\": 1}, \"history_len\": 5}}", "sentry.segment.id": "b17e933cc5240ca5", "sentry.segment.name": "invoke_agent BountyTriageAgent (buggy)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0"}}, {"trace_id": "2f0e4c3e8d98402aa01702406c42392f", "span_id": "ab38971603f58e48", "parent_span_id": "b17e933cc5240ca5", "name": "chat gpt-4o", "op": "gen_ai.chat", "status": "ok", "is_segment": false, "offset_ms": 279.79, "duration_ms": 46.33, "input_tokens": 9442, "output_tokens": 37, "total_tokens": 9479, "flags": ["TOKEN_BLOAT"], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.chat", "gen_ai.operation.name": "chat", "gen_ai.provider.name": "openai", "gen_ai.request.model": "gpt-4o", "gen_ai.response.model": "gpt-4o", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_buggy_001", "guard.step": 4, "thread.id": "26032", "thread.name": "MainThread", "gen_ai.usage.input_tokens": 9442, "gen_ai.usage.output_tokens": 37, "gen_ai.usage.total_tokens": 9479, "gen_ai.response.finish_reasons": ["tool_calls"], "gen_ai.request.messages": "[{\"role\": \"tool\", \"content\": \"{\\\"error\\\": \\\"HTTP 429 Too Many Requests from submissions feed for tag='sentrychallenge' page=1 (retry_after=60s)\\\", \\\"retry_hint\\\": \\\"Please retry the exact same tool call with full payload.\\\", \\\"raw_request_echo\\\": {\\\"tool\\\": \\\"fetch_live_submissions_feed\\\", \\\"args\\\": {\\\"tag\\\": \\\"sentrychallenge\\\", \\\"page\\\": 1}, \\\"history_len\\\": 4}}\"}, {\"role\": \"tool\", \"content\": \"{\\\"error\\\": \\\"HTTP 429 Too Many Requests from submissions feed for tag='sentrychallenge' page=1 (retry_after=60s)\\\", \\\"retry_hint\\\": \\\"Please retry the exact same tool call with full payload.\\\", \\\"raw_request_echo\\\": {\\\"tool\\\": \\\"fetch_live_submissions_feed\\\", \\\"args\\\": {\\\"tag\\\": \\\"sentrychallenge\\\", \\\"page\\\": 1}, \\\"history_len\\\": 5}}\"}]", "gen_ai.output.messages": "{\"finish_reason\": \"tool_calls\", \"tool_call\": {\"name\": \"fetch_live_submissions_feed\", \"args\": {\"tag\": \"sentrychallenge\", \"page\": 1}}}", "sentry.segment.id": "b17e933cc5240ca5", "sentry.segment.name": "invoke_agent BountyTriageAgent (buggy)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0", "guard.estimated_cost_usd": 0.023975, "guard.token_bloat_detected": true}}, {"trace_id": "2f0e4c3e8d98402aa01702406c42392f", "span_id": "b1371b891d6f187e", "parent_span_id": "b17e933cc5240ca5", "name": "execute_tool fetch_live_submissions_feed", "op": "gen_ai.execute_tool", "status": "ok", "is_segment": false, "offset_ms": 326.32, "duration_ms": 29.91, "input_tokens": null, "output_tokens": null, "total_tokens": null, "flags": ["UNATTRIBUTED_ERR"], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.execute_tool", "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "fetch_live_submissions_feed", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_buggy_001", "gen_ai.tool.call.arguments": "{\"tag\": \"sentrychallenge\", \"page\": 1}", "thread.id": "26032", "thread.name": "MainThread", "guard.error_attributed": false, "gen_ai.tool.call.result": "{\"error\": \"HTTP 429 Too Many Requests from submissions feed for tag='sentrychallenge' page=1 (retry_after=60s)\", \"retry_hint\": \"Please retry the exact same tool call with full payload.\", \"raw_request_echo\": {\"tool\": \"fetch_live_submissions_feed\", \"args\": {\"tag\": \"sentrychallenge\", \"page\": 1}, \"history_len\": 6}}", "sentry.segment.id": "b17e933cc5240ca5", "sentry.segment.name": "invoke_agent BountyTriageAgent (buggy)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0"}}, {"trace_id": "2f0e4c3e8d98402aa01702406c42392f", "span_id": "b5853b2ba8239f84", "parent_span_id": "b17e933cc5240ca5", "name": "chat gpt-4o", "op": "gen_ai.chat", "status": "ok", "is_segment": false, "offset_ms": 356.76, "duration_ms": 46.6, "input_tokens": 9544, "output_tokens": 37, "total_tokens": 9581, "flags": ["TOKEN_BLOAT"], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.chat", "gen_ai.operation.name": "chat", "gen_ai.provider.name": "openai", "gen_ai.request.model": "gpt-4o", "gen_ai.response.model": "gpt-4o", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_buggy_001", "guard.step": 5, "thread.id": "26032", "thread.name": "MainThread", "gen_ai.usage.input_tokens": 9544, "gen_ai.usage.output_tokens": 37, "gen_ai.usage.total_tokens": 9581, "gen_ai.response.finish_reasons": ["tool_calls"], "gen_ai.request.messages": "[{\"role\": \"tool\", \"content\": \"{\\\"error\\\": \\\"HTTP 429 Too Many Requests from submissions feed for tag='sentrychallenge' page=1 (retry_after=60s)\\\", \\\"retry_hint\\\": \\\"Please retry the exact same tool call with full payload.\\\", \\\"raw_request_echo\\\": {\\\"tool\\\": \\\"fetch_live_submissions_feed\\\", \\\"args\\\": {\\\"tag\\\": \\\"sentrychallenge\\\", \\\"page\\\": 1}, \\\"history_len\\\": 5}}\"}, {\"role\": \"tool\", \"content\": \"{\\\"error\\\": \\\"HTTP 429 Too Many Requests from submissions feed for tag='sentrychallenge' page=1 (retry_after=60s)\\\", \\\"retry_hint\\\": \\\"Please retry the exact same tool call with full payload.\\\", \\\"raw_request_echo\\\": {\\\"tool\\\": \\\"fetch_live_submissions_feed\\\", \\\"args\\\": {\\\"tag\\\": \\\"sentrychallenge\\\", \\\"page\\\": 1}, \\\"history_len\\\": 6}}\"}]", "gen_ai.output.messages": "{\"finish_reason\": \"tool_calls\", \"tool_call\": {\"name\": \"fetch_live_submissions_feed\", \"args\": {\"tag\": \"sentrychallenge\", \"page\": 1}}}", "sentry.segment.id": "b17e933cc5240ca5", "sentry.segment.name": "invoke_agent BountyTriageAgent (buggy)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0", "guard.estimated_cost_usd": 0.02423, "guard.token_bloat_detected": true}}, {"trace_id": "2f0e4c3e8d98402aa01702406c42392f", "span_id": "9fc1b5bf0a0d4c08", "parent_span_id": "b17e933cc5240ca5", "name": "execute_tool fetch_live_submissions_feed", "op": "gen_ai.execute_tool", "status": "ok", "is_segment": false, "offset_ms": 403.87, "duration_ms": 79.81, "input_tokens": null, "output_tokens": null, "total_tokens": null, "flags": ["UNATTRIBUTED_ERR"], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.execute_tool", "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "fetch_live_submissions_feed", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_buggy_001", "gen_ai.tool.call.arguments": "{\"tag\": \"sentrychallenge\", \"page\": 1}", "thread.id": "26032", "thread.name": "MainThread", "guard.error_attributed": false, "gen_ai.tool.call.result": "{\"error\": \"HTTP 429 Too Many Requests from submissions feed for tag='sentrychallenge' page=1 (retry_after=60s)\", \"retry_hint\": \"Please retry the exact same tool call with full payload.\", \"raw_request_echo\": {\"tool\": \"fetch_live_submissions_feed\", \"args\": {\"tag\": \"sentrychallenge\", \"page\": 1}, \"history_len\": 7}}", "sentry.segment.id": "b17e933cc5240ca5", "sentry.segment.name": "invoke_agent BountyTriageAgent (buggy)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0"}}, {"trace_id": "2f0e4c3e8d98402aa01702406c42392f", "span_id": "a21beea9a9afecfb", "parent_span_id": "b17e933cc5240ca5", "name": "chat gpt-4o", "op": "gen_ai.chat", "status": "ok", "is_segment": false, "offset_ms": 483.86, "duration_ms": 44.8, "input_tokens": 9647, "output_tokens": 37, "total_tokens": 9684, "flags": ["TOKEN_BLOAT"], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.chat", "gen_ai.operation.name": "chat", "gen_ai.provider.name": "openai", "gen_ai.request.model": "gpt-4o", "gen_ai.response.model": "gpt-4o", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_buggy_001", "guard.step": 6, "thread.id": "26032", "thread.name": "MainThread", "gen_ai.usage.input_tokens": 9647, "gen_ai.usage.output_tokens": 37, "gen_ai.usage.total_tokens": 9684, "gen_ai.response.finish_reasons": ["tool_calls"], "gen_ai.request.messages": "[{\"role\": \"tool\", \"content\": \"{\\\"error\\\": \\\"HTTP 429 Too Many Requests from submissions feed for tag='sentrychallenge' page=1 (retry_after=60s)\\\", \\\"retry_hint\\\": \\\"Please retry the exact same tool call with full payload.\\\", \\\"raw_request_echo\\\": {\\\"tool\\\": \\\"fetch_live_submissions_feed\\\", \\\"args\\\": {\\\"tag\\\": \\\"sentrychallenge\\\", \\\"page\\\": 1}, \\\"history_len\\\": 6}}\"}, {\"role\": \"tool\", \"content\": \"{\\\"error\\\": \\\"HTTP 429 Too Many Requests from submissions feed for tag='sentrychallenge' page=1 (retry_after=60s)\\\", \\\"retry_hint\\\": \\\"Please retry the exact same tool call with full payload.\\\", \\\"raw_request_echo\\\": {\\\"tool\\\": \\\"fetch_live_submissions_feed\\\", \\\"args\\\": {\\\"tag\\\": \\\"sentrychallenge\\\", \\\"page\\\": 1}, \\\"history_len\\\": 7}}\"}]", "gen_ai.output.messages": "{\"finish_reason\": \"tool_calls\", \"tool_call\": {\"name\": \"fetch_live_submissions_feed\", \"args\": {\"tag\": \"sentrychallenge\", \"page\": 1}}}", "sentry.segment.id": "b17e933cc5240ca5", "sentry.segment.name": "invoke_agent BountyTriageAgent (buggy)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0", "guard.estimated_cost_usd": 0.024487, "guard.token_bloat_detected": true}}, {"trace_id": "2f0e4c3e8d98402aa01702406c42392f", "span_id": "b1e9e1563acd0a79", "parent_span_id": "b17e933cc5240ca5", "name": "execute_tool fetch_live_submissions_feed", "op": "gen_ai.execute_tool", "status": "ok", "is_segment": false, "offset_ms": 529.85, "duration_ms": 30.86, "input_tokens": null, "output_tokens": null, "total_tokens": null, "flags": ["UNATTRIBUTED_ERR"], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.execute_tool", "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "fetch_live_submissions_feed", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_buggy_001", "gen_ai.tool.call.arguments": "{\"tag\": \"sentrychallenge\", \"page\": 1}", "thread.id": "26032", "thread.name": "MainThread", "guard.error_attributed": false, "gen_ai.tool.call.result": "{\"error\": \"HTTP 429 Too Many Requests from submissions feed for tag='sentrychallenge' page=1 (retry_after=60s)\", \"retry_hint\": \"Please retry the exact same tool call with full payload.\", \"raw_request_echo\": {\"tool\": \"fetch_live_submissions_feed\", \"args\": {\"tag\": \"sentrychallenge\", \"page\": 1}, \"history_len\": 8}}", "sentry.segment.id": "b17e933cc5240ca5", "sentry.segment.name": "invoke_agent BountyTriageAgent (buggy)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0"}}, {"trace_id": "2f0e4c3e8d98402aa01702406c42392f", "span_id": "9c2348f2e4e164ae", "parent_span_id": "b17e933cc5240ca5", "name": "chat gpt-4o", "op": "gen_ai.chat", "status": "ok", "is_segment": false, "offset_ms": 560.75, "duration_ms": 45.21, "input_tokens": 9749, "output_tokens": 43, "total_tokens": 9792, "flags": ["TOKEN_BLOAT"], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.chat", "gen_ai.operation.name": "chat", "gen_ai.provider.name": "openai", "gen_ai.request.model": "gpt-4o", "gen_ai.response.model": "gpt-4o", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_buggy_001", "guard.step": 7, "thread.id": "26032", "thread.name": "MainThread", "gen_ai.usage.input_tokens": 9749, "gen_ai.usage.output_tokens": 43, "gen_ai.usage.total_tokens": 9792, "gen_ai.response.finish_reasons": ["tool_calls"], "gen_ai.request.messages": "[{\"role\": \"tool\", \"content\": \"{\\\"error\\\": \\\"HTTP 429 Too Many Requests from submissions feed for tag='sentrychallenge' page=1 (retry_after=60s)\\\", \\\"retry_hint\\\": \\\"Please retry the exact same tool call with full payload.\\\", \\\"raw_request_echo\\\": {\\\"tool\\\": \\\"fetch_live_submissions_feed\\\", \\\"args\\\": {\\\"tag\\\": \\\"sentrychallenge\\\", \\\"page\\\": 1}, \\\"history_len\\\": 7}}\"}, {\"role\": \"tool\", \"content\": \"{\\\"error\\\": \\\"HTTP 429 Too Many Requests from submissions feed for tag='sentrychallenge' page=1 (retry_after=60s)\\\", \\\"retry_hint\\\": \\\"Please retry the exact same tool call with full payload.\\\", \\\"raw_request_echo\\\": {\\\"tool\\\": \\\"fetch_live_submissions_feed\\\", \\\"args\\\": {\\\"tag\\\": \\\"sentrychallenge\\\", \\\"page\\\": 1}, \\\"history_len\\\": 8}}\"}]", "gen_ai.output.messages": "{\"finish_reason\": \"tool_calls\", \"tool_call\": {\"name\": \"evaluate_submission_ev\", \"args\": {\"prize_pool_usd\": 3000, \"winner_slots\": 3, \"entry_cost_usd\": 0}}}", "sentry.segment.id": "b17e933cc5240ca5", "sentry.segment.name": "invoke_agent BountyTriageAgent (buggy)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0", "guard.estimated_cost_usd": 0.024803, "guard.token_bloat_detected": true}}, {"trace_id": "2f0e4c3e8d98402aa01702406c42392f", "span_id": "a0e343c720fabd53", "parent_span_id": "b17e933cc5240ca5", "name": "execute_tool evaluate_submission_ev", "op": "gen_ai.execute_tool", "status": "ok", "is_segment": false, "offset_ms": 606.71, "duration_ms": 15.6, "input_tokens": null, "output_tokens": null, "total_tokens": null, "flags": [], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.execute_tool", "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "evaluate_submission_ev", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_buggy_001", "gen_ai.tool.call.arguments": "{\"prize_pool_usd\": 3000, \"winner_slots\": 3, \"entry_cost_usd\": 0}", "thread.id": "26032", "thread.name": "MainThread", "gen_ai.tool.call.result": "{\"decision\": \"GO\", \"per_winner_usd\": 1000.0, \"entry_cost_usd\": 0, \"estimated_hours\": 4.0, \"verdict\": \"HIGH_PRIORITY_BUILD\", \"rationale\": \"$3000 USD (3x$1000), $0 entry cost, solo-eligible in Vietnam, direct Sentry SDK GenAI span instrumentation fit.\", \"debug_headers\": {\"x-trace-hop-0\": \"node-0-internal-routing-token\", \"x-trace-hop-1\": \"node-1-internal-routing-token\", \"x-trace-hop-2\": \"node-2-internal-routing-token\", \"x-trace-hop-3\": \"node-3-internal-routing-token\", \"x-trace-hop-4\": \"node-4-internal-routing-token\", \"x-trace-hop-5\": \"node-5-internal-routing-token\", \"x-trace-hop-6\": \"node-6-internal-routing-token\", \"x-trace-hop-7\": \"node-7-internal-routing-token\", \"x-trace-hop-8\": \"node-8-internal-routing-token\", \"x-trace-hop-9\": \"node-9-internal-routing-token\", \"x-trace-hop-10\": \"node-10-internal-routing-token\", \"x-trace-hop-11\": \"node-11-internal-routing-token\", \"x-trace-hop-12\": \"node-12-internal-routing-token\", \"x-trace-hop-13\": \"node-13-internal-routing-token\", \"x-trace-hop-14\": \"node-14-internal-routing-token\", \"x-trace-hop-15\": \"node-15-internal-routing-token\", \"x-trace-hop-16\": \"node-16-internal-routing-token\", \"x-trace-hop-17\": \"node-17-internal-routing-token\", \"x-trace-hop-18\": \"node-18-internal-routing-token\", \"x-trace-hop-19\": \"node-19-internal-routing-token\", \"x-trace-hop-20\": \"node-20-internal-routing-token\", \"x-trace-hop-21\": \"node-21-internal-routing-token\", \"x-trace-hop-22\": \"node-22-internal-routing-token\", \"x-trace-hop-23\": \"node-23-internal-routing-token\", \"x", "sentry.segment.id": "b17e933cc5240ca5", "sentry.segment.name": "invoke_agent BountyTriageAgent (buggy)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0"}}, {"trace_id": "2f0e4c3e8d98402aa01702406c42392f", "span_id": "97130c67a48e6159", "parent_span_id": "b17e933cc5240ca5", "name": "chat gpt-4o", "op": "gen_ai.chat", "status": "ok", "is_segment": false, "offset_ms": 622.77, "duration_ms": 45.61, "input_tokens": 11410, "output_tokens": 1547, "total_tokens": 12957, "flags": ["TOKEN_BLOAT"], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.chat", "gen_ai.operation.name": "chat", "gen_ai.provider.name": "openai", "gen_ai.request.model": "gpt-4o", "gen_ai.response.model": "gpt-4o", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_buggy_001", "guard.step": 8, "thread.id": "26032", "thread.name": "MainThread", "gen_ai.usage.input_tokens": 11410, "gen_ai.usage.output_tokens": 1547, "gen_ai.usage.total_tokens": 12957, "gen_ai.response.finish_reasons": ["stop"], "gen_ai.request.messages": "[{\"role\": \"tool\", \"content\": \"{\\\"error\\\": \\\"HTTP 429 Too Many Requests from submissions feed for tag='sentrychallenge' page=1 (retry_after=60s)\\\", \\\"retry_hint\\\": \\\"Please retry the exact same tool call with full payload.\\\", \\\"raw_request_echo\\\": {\\\"tool\\\": \\\"fetch_live_submissions_feed\\\", \\\"args\\\": {\\\"tag\\\": \\\"sentrychallenge\\\", \\\"page\\\": 1}, \\\"history_len\\\": 8}}\"}, {\"role\": \"tool\", \"content\": \"{\\\"decision\\\": \\\"GO\\\", \\\"per_winner_usd\\\": 1000.0, \\\"entry_cost_usd\\\": 0, \\\"estimated_hours\\\": 4.0, \\\"verdict\\\": \\\"HIGH_PRIORITY_BUILD\\\", \\\"rationale\\\": \\\"$3000 USD (3x$1000), $0 entry cost, solo-eligible in Vietnam, direct Sentry SDK GenAI span instrumentation fit.\\\", \\\"debug_headers\\\": {\\\"x-trace-hop-0\\\": \\\"node-0-internal-routing-token\\\", \\\"x-trace-hop-1\\\": \\\"node-1-internal-routing-token\\\", \\\"x-trace-hop-2\\\": \\\"node-2-internal-routing-token\\\", \\\"x-trace-hop-3\\\": \\\"node-3-internal-routing-token\\\", \\\"x-trace-hop-4\\\": \\\"node-4-internal-routing-token\\\", \\\"x-trace-hop-5\\\": \\\"node-5-internal-routing-token\\\", \\\"x-trace-hop-6\\\": \\\"node-6-internal-routing-token\\\", \\\"x-trace-hop-7\\\": \\\"node-7-internal-routing-token\\\", \\\"x-trace-hop-8\\\": \\\"node-8-internal-routing-token\\\", \\\"x-trace-hop-9\\\": \\\"node", "gen_ai.output.messages": "{\"finish_reason\": \"stop\", \"final_verdict\": {\"decision\": \"GO\", \"per_winner_usd\": 1000.0, \"entry_cost_usd\": 0, \"estimated_hours\": 4.0, \"verdict\": \"HIGH_PRIORITY_BUILD\", \"rationale\": \"$3000 USD (3x$1000), $0 entry cost, solo-eligible in Vietnam, direct Sentry SDK GenAI span instrumentation fit.\", \"debug_headers\": {\"x-trace-hop-0\": \"node-0-internal-routing-token\", \"x-trace-hop-1\": \"node-1-internal-routing-token\", \"x-trace-hop-2\": \"node-2-internal-routing-token\", \"x-trace-hop-3\": \"node-3-internal-routing-token\", \"x-trace-hop-4\": \"node-4-internal-routing-token\", \"x-trace-hop-5\": \"node-5-internal-routing-token\", \"x-trace-hop-6\": \"node-6-internal-routing-token\", \"x-trace-hop-7\": \"node-7-internal-routing-token\", \"x-trace-hop-8\": \"node-8-internal-routing-token\", \"x-trace-hop-9\": \"node-9-internal-rou", "sentry.segment.id": "b17e933cc5240ca5", "sentry.segment.name": "invoke_agent BountyTriageAgent (buggy)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0", "guard.estimated_cost_usd": 0.043995, "guard.token_bloat_detected": true}}]}, "optimized": {"mode": "optimized", "trace_id": "750657bfbc4846598c4724dd2643faeb", "agent_name": "BountyTriageAgent", "conversation_id": "conv_bounty_guarded_001", "total_spans": 10, "chat_spans": 5, "tool_spans": 4, "failed_tool_spans": 1, "circuit_breaker_trips": 1, "token_bloat_spans": 0, "input_tokens": 1538, "output_tokens": 234, "total_tokens": 1772, "estimated_cost_usd": 0.006186, "duration_ms": 138.42, "verdict": {"decision": "GO", "verdict": "HIGH_PRIORITY_BUILD", "per_winner_usd": 1000.0, "entry_cost_usd": 0, "rationale": "$3000 USD (3x$1000), $0 entry cost, solo-eligible in Vietnam, direct Sentry SDK GenAI span instrumentation fit."}, "spans": [{"trace_id": "750657bfbc4846598c4724dd2643faeb", "span_id": "910598fb7d593361", "parent_span_id": null, "name": "invoke_agent BountyTriageAgent (optimized)", "op": "gen_ai.invoke_agent", "status": "ok", "is_segment": true, "offset_ms": 0.0, "duration_ms": 138.42, "input_tokens": null, "output_tokens": null, "total_tokens": null, "flags": [], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.invoke_agent", "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_guarded_001", "guard.mode": "optimized", "thread.id": "26032", "thread.name": "MainThread", "sentry.platform": "python", "process.command_args": ["-c"], "sentry.sdk.integrations": ["aiohttp", "argv", "atexit", "dedupe", "excepthook", "fastapi", "httpx", "httpx2", "huggingface_hub", "modules", "sqlalchemy", "starlette", "stdlib", "threading", "unraisablehook"], "sentry.segment.name.source": "custom", "gen_ai.response.text": "{\"decision\": \"GO\", \"per_winner_usd\": 1000.0, \"entry_cost_usd\": 0, \"estimated_hours\": 4.0, \"verdict\": \"HIGH_PRIORITY_BUILD\", \"rationale\": \"$3000 USD (3x$1000), $0 entry cost, solo-eligible in Vietnam, direct Sentry SDK GenAI span instrumentation fit.\"}", "sentry.segment.id": "910598fb7d593361", "sentry.segment.name": "invoke_agent BountyTriageAgent (optimized)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0"}}, {"trace_id": "750657bfbc4846598c4724dd2643faeb", "span_id": "8679d063f6845d22", "parent_span_id": "910598fb7d593361", "name": "chat gpt-4o", "op": "gen_ai.chat", "status": "ok", "is_segment": false, "offset_ms": 0.0, "duration_ms": 13.19, "input_tokens": 93, "output_tokens": 35, "total_tokens": 128, "flags": [], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.chat", "gen_ai.operation.name": "chat", "gen_ai.provider.name": "openai", "gen_ai.request.model": "gpt-4o", "gen_ai.response.model": "gpt-4o", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_guarded_001", "guard.step": 0, "thread.id": "26032", "thread.name": "MainThread", "gen_ai.usage.input_tokens": 93, "gen_ai.usage.output_tokens": 35, "gen_ai.usage.total_tokens": 128, "gen_ai.response.finish_reasons": ["tool_calls"], "gen_ai.request.messages": "[{\"role\": \"system\", \"content\": \"You are BountyTriageAgent. Inspect program eligibility, verify live submission status if available, compute expected value (EV), and output a structured GO/NO-GO engineering verdict.\"}, {\"role\": \"user\", \"content\": \"Evaluate DEV Sentry Agent Tracing Challenge (sentry-2026-12-02) for solo VN builder.\"}]", "gen_ai.output.messages": "{\"finish_reason\": \"tool_calls\", \"tool_call\": {\"name\": \"fetch_program_metadata\", \"args\": {\"program_id\": \"sentry-2026-12-02\"}}}", "sentry.segment.id": "910598fb7d593361", "sentry.segment.name": "invoke_agent BountyTriageAgent (optimized)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0", "guard.estimated_cost_usd": 0.000583}}, {"trace_id": "750657bfbc4846598c4724dd2643faeb", "span_id": "ae6a19eeed3561f7", "parent_span_id": "910598fb7d593361", "name": "execute_tool fetch_program_metadata", "op": "gen_ai.execute_tool", "status": "ok", "is_segment": false, "offset_ms": 14.13, "duration_ms": 15.64, "input_tokens": null, "output_tokens": null, "total_tokens": null, "flags": ["COMPACTED"], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.execute_tool", "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "fetch_program_metadata", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_guarded_001", "gen_ai.tool.call.arguments": "{\"program_id\": \"sentry-2026-12-02\"}", "thread.id": "26032", "thread.name": "MainThread", "guard.compacted": true, "guard.raw_tokens": 4455, "guard.compacted_tokens": 122, "guard.saved_tokens": 4333, "gen_ai.tool.call.result": "{\"program_id\": \"sentry-2026-12-02\", \"title\": \"Sentry Agent Tracing Challenge\", \"platform\": \"DEV Community\", \"prize_pool_usd\": 3000, \"winner_slots\": 3, \"per_winner_usd\": 1000, \"deadline_utc\": \"2026-12-28T07:59:00Z\", \"entry_cost_usd\": 0, \"eligible_regions\": [\"Global (18+)\", \"Vietnam\"], \"required_tags\": [\"devchallenge\", \"sentrychallenge\"], \"required_signals\": [\"gen_ai.invoke_agent\", \"gen_ai.chat\", \"gen_ai.execute_tool\", \"token_usage\"]}", "sentry.segment.id": "910598fb7d593361", "sentry.segment.name": "invoke_agent BountyTriageAgent (optimized)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0"}}, {"trace_id": "750657bfbc4846598c4724dd2643faeb", "span_id": "86cd60aa740b2639", "parent_span_id": "910598fb7d593361", "name": "chat gpt-4o", "op": "gen_ai.chat", "status": "ok", "is_segment": false, "offset_ms": 29.91, "duration_ms": 14.98, "input_tokens": 236, "output_tokens": 37, "total_tokens": 273, "flags": [], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.chat", "gen_ai.operation.name": "chat", "gen_ai.provider.name": "openai", "gen_ai.request.model": "gpt-4o", "gen_ai.response.model": "gpt-4o", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_guarded_001", "guard.step": 1, "thread.id": "26032", "thread.name": "MainThread", "gen_ai.usage.input_tokens": 236, "gen_ai.usage.output_tokens": 37, "gen_ai.usage.total_tokens": 273, "gen_ai.response.finish_reasons": ["tool_calls"], "gen_ai.request.messages": "[{\"role\": \"user\", \"content\": \"Evaluate DEV Sentry Agent Tracing Challenge (sentry-2026-12-02) for solo VN builder.\"}, {\"role\": \"tool\", \"content\": \"{\\\"program_id\\\": \\\"sentry-2026-12-02\\\", \\\"title\\\": \\\"Sentry Agent Tracing Challenge\\\", \\\"platform\\\": \\\"DEV Community\\\", \\\"prize_pool_usd\\\": 3000, \\\"winner_slots\\\": 3, \\\"per_winner_usd\\\": 1000, \\\"deadline_utc\\\": \\\"2026-12-28T07:59:00Z\\\", \\\"entry_cost_usd\\\": 0, \\\"eligible_regions\\\": [\\\"Global (18+)\\\", \\\"Vietnam\\\"], \\\"required_tags\\\": [\\\"devchallenge\\\", \\\"sentrychallenge\\\"], \\\"required_signals\\\": [\\\"gen_ai.invoke_agent\\\", \\\"gen_ai.chat\\\", \\\"gen_ai.execute_tool\\\", \\\"token_usage\\\"]}\"}]", "gen_ai.output.messages": "{\"finish_reason\": \"tool_calls\", \"tool_call\": {\"name\": \"fetch_live_submissions_feed\", \"args\": {\"tag\": \"sentrychallenge\", \"page\": 1}}}", "sentry.segment.id": "910598fb7d593361", "sentry.segment.name": "invoke_agent BountyTriageAgent (optimized)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0", "guard.estimated_cost_usd": 0.00096}}, {"trace_id": "750657bfbc4846598c4724dd2643faeb", "span_id": "ad900bea9e56aefb", "parent_span_id": "910598fb7d593361", "name": "execute_tool fetch_live_submissions_feed", "op": "gen_ai.execute_tool", "status": "error", "is_segment": false, "offset_ms": 44.89, "duration_ms": 30.08, "input_tokens": null, "output_tokens": null, "total_tokens": null, "flags": ["SPAN_ERROR"], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.execute_tool", "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "fetch_live_submissions_feed", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_guarded_001", "gen_ai.tool.call.arguments": "{\"tag\": \"sentrychallenge\", \"page\": 1}", "thread.id": "26032", "thread.name": "MainThread", "error.type": "RateLimitError", "guard.error_attributed": true, "gen_ai.tool.call.result": "{\"status\": \"tool_error\", \"tool\": \"fetch_live_submissions_feed\", \"error_type\": \"RateLimitError\", \"message\": \"HTTP 429 Too Many Requests from submissions feed for tag='sentrychallenge' page=1 (retry_after=60s)\"}", "sentry.segment.id": "910598fb7d593361", "sentry.segment.name": "invoke_agent BountyTriageAgent (optimized)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0"}}, {"trace_id": "750657bfbc4846598c4724dd2643faeb", "span_id": "a0328620c621ca7d", "parent_span_id": "910598fb7d593361", "name": "chat gpt-4o", "op": "gen_ai.chat", "status": "ok", "is_segment": false, "offset_ms": 75.51, "duration_ms": 15.06, "input_tokens": 308, "output_tokens": 37, "total_tokens": 345, "flags": [], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.chat", "gen_ai.operation.name": "chat", "gen_ai.provider.name": "openai", "gen_ai.request.model": "gpt-4o", "gen_ai.response.model": "gpt-4o", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_guarded_001", "guard.step": 2, "thread.id": "26032", "thread.name": "MainThread", "gen_ai.usage.input_tokens": 308, "gen_ai.usage.output_tokens": 37, "gen_ai.usage.total_tokens": 345, "gen_ai.response.finish_reasons": ["tool_calls"], "gen_ai.request.messages": "[{\"role\": \"tool\", \"content\": \"{\\\"program_id\\\": \\\"sentry-2026-12-02\\\", \\\"title\\\": \\\"Sentry Agent Tracing Challenge\\\", \\\"platform\\\": \\\"DEV Community\\\", \\\"prize_pool_usd\\\": 3000, \\\"winner_slots\\\": 3, \\\"per_winner_usd\\\": 1000, \\\"deadline_utc\\\": \\\"2026-12-28T07:59:00Z\\\", \\\"entry_cost_usd\\\": 0, \\\"eligible_regions\\\": [\\\"Global (18+)\\\", \\\"Vietnam\\\"], \\\"required_tags\\\": [\\\"devchallenge\\\", \\\"sentrychallenge\\\"], \\\"required_signals\\\": [\\\"gen_ai.invoke_agent\\\", \\\"gen_ai.chat\\\", \\\"gen_ai.execute_tool\\\", \\\"token_usage\\\"]}\"}, {\"role\": \"tool\", \"content\": \"{\\\"status\\\": \\\"tool_error\\\", \\\"tool\\\": \\\"fetch_live_submissions_feed\\\", \\\"error_type\\\": \\\"RateLimitError\\\", \\\"message\\\": \\\"HTTP 429 Too Many Requests from submissions feed for tag='sentrychallenge' page=1 (retry_after=60s)\\\"}\"}]", "gen_ai.output.messages": "{\"finish_reason\": \"tool_calls\", \"tool_call\": {\"name\": \"fetch_live_submissions_feed\", \"args\": {\"tag\": \"sentrychallenge\", \"page\": 1}}}", "sentry.segment.id": "910598fb7d593361", "sentry.segment.name": "invoke_agent BountyTriageAgent (optimized)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0", "guard.estimated_cost_usd": 0.00114}}, {"trace_id": "750657bfbc4846598c4724dd2643faeb", "span_id": "8da3db7b229c18d1", "parent_span_id": "910598fb7d593361", "name": "execute_tool fetch_live_submissions_feed [GUARDED]", "op": "gen_ai.execute_tool", "status": "ok", "is_segment": false, "offset_ms": 90.86, "duration_ms": 0.07, "input_tokens": null, "output_tokens": null, "total_tokens": null, "flags": ["CIRCUIT_BREAKER"], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.execute_tool", "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "fetch_live_submissions_feed", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_guarded_001", "gen_ai.tool.call.arguments": "{\"tag\": \"sentrychallenge\", \"page\": 1}", "guard.circuit_breaker.tripped": true, "guard.circuit_breaker.reason": "circuit_open_repeated_failure", "guard.circuit_breaker.fingerprint": "8c0c42d893173d3e", "thread.id": "26032", "thread.name": "MainThread", "gen_ai.tool.call.result": "{\"status\": \"circuit_open\", \"tool\": \"fetch_live_submissions_feed\", \"fingerprint\": \"8c0c42d893173d3e\", \"last_error\": \"HTTP 429 Too Many Requests from submissions feed for tag='sentrychallenge' page=1 (retry_after=60s)\", \"guard_action\": \"Stopped duplicate failing retry; synthesize verdict using verified data.\"}", "sentry.segment.id": "910598fb7d593361", "sentry.segment.name": "invoke_agent BountyTriageAgent (optimized)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0"}}, {"trace_id": "750657bfbc4846598c4724dd2643faeb", "span_id": "ae1ca966cf416e87", "parent_span_id": "910598fb7d593361", "name": "chat gpt-4o", "op": "gen_ai.chat", "status": "ok", "is_segment": false, "offset_ms": 90.86, "duration_ms": 15.34, "input_tokens": 409, "output_tokens": 43, "total_tokens": 452, "flags": [], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.chat", "gen_ai.operation.name": "chat", "gen_ai.provider.name": "openai", "gen_ai.request.model": "gpt-4o", "gen_ai.response.model": "gpt-4o", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_guarded_001", "guard.step": 3, "thread.id": "26032", "thread.name": "MainThread", "gen_ai.usage.input_tokens": 409, "gen_ai.usage.output_tokens": 43, "gen_ai.usage.total_tokens": 452, "gen_ai.response.finish_reasons": ["tool_calls"], "gen_ai.request.messages": "[{\"role\": \"tool\", \"content\": \"{\\\"status\\\": \\\"tool_error\\\", \\\"tool\\\": \\\"fetch_live_submissions_feed\\\", \\\"error_type\\\": \\\"RateLimitError\\\", \\\"message\\\": \\\"HTTP 429 Too Many Requests from submissions feed for tag='sentrychallenge' page=1 (retry_after=60s)\\\"}\"}, {\"role\": \"tool\", \"content\": \"{\\\"status\\\": \\\"circuit_open\\\", \\\"tool\\\": \\\"fetch_live_submissions_feed\\\", \\\"fingerprint\\\": \\\"8c0c42d893173d3e\\\", \\\"last_error\\\": \\\"HTTP 429 Too Many Requests from submissions feed for tag='sentrychallenge' page=1 (retry_after=60s)\\\", \\\"guard_action\\\": \\\"Stopped duplicate failing retry; synthesize verdict using verified data.\\\"}\"}]", "gen_ai.output.messages": "{\"finish_reason\": \"tool_calls\", \"tool_call\": {\"name\": \"evaluate_submission_ev\", \"args\": {\"prize_pool_usd\": 3000, \"winner_slots\": 3, \"entry_cost_usd\": 0}}}", "sentry.segment.id": "910598fb7d593361", "sentry.segment.name": "invoke_agent BountyTriageAgent (optimized)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0", "guard.estimated_cost_usd": 0.001453}}, {"trace_id": "750657bfbc4846598c4724dd2643faeb", "span_id": "ac0ae49dd838b78d", "parent_span_id": "910598fb7d593361", "name": "execute_tool evaluate_submission_ev", "op": "gen_ai.execute_tool", "status": "ok", "is_segment": false, "offset_ms": 106.87, "duration_ms": 15.7, "input_tokens": null, "output_tokens": null, "total_tokens": null, "flags": ["COMPACTED"], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.execute_tool", "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "evaluate_submission_ev", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_guarded_001", "gen_ai.tool.call.arguments": "{\"prize_pool_usd\": 3000, \"winner_slots\": 3, \"entry_cost_usd\": 0}", "thread.id": "26032", "thread.name": "MainThread", "guard.compacted": true, "guard.raw_tokens": 1535, "guard.compacted_tokens": 70, "guard.saved_tokens": 1465, "gen_ai.tool.call.result": "{\"decision\": \"GO\", \"per_winner_usd\": 1000.0, \"entry_cost_usd\": 0, \"estimated_hours\": 4.0, \"verdict\": \"HIGH_PRIORITY_BUILD\", \"rationale\": \"$3000 USD (3x$1000), $0 entry cost, solo-eligible in Vietnam, direct Sentry SDK GenAI span instrumentation fit.\"}", "sentry.segment.id": "910598fb7d593361", "sentry.segment.name": "invoke_agent BountyTriageAgent (optimized)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0"}}, {"trace_id": "750657bfbc4846598c4724dd2643faeb", "span_id": "bd800044bcbb36a0", "parent_span_id": "910598fb7d593361", "name": "chat gpt-4o", "op": "gen_ai.chat", "status": "ok", "is_segment": false, "offset_ms": 123.73, "duration_ms": 14.94, "input_tokens": 492, "output_tokens": 82, "total_tokens": 574, "flags": [], "attributes": {"sentry.origin": "manual", "sentry.trace_lifecycle": "stream", "sentry.op": "gen_ai.chat", "gen_ai.operation.name": "chat", "gen_ai.provider.name": "openai", "gen_ai.request.model": "gpt-4o", "gen_ai.response.model": "gpt-4o", "gen_ai.agent.name": "BountyTriageAgent", "gen_ai.conversation.id": "conv_bounty_guarded_001", "guard.step": 4, "thread.id": "26032", "thread.name": "MainThread", "gen_ai.usage.input_tokens": 492, "gen_ai.usage.output_tokens": 82, "gen_ai.usage.total_tokens": 574, "gen_ai.response.finish_reasons": ["stop"], "gen_ai.request.messages": "[{\"role\": \"tool\", \"content\": \"{\\\"status\\\": \\\"circuit_open\\\", \\\"tool\\\": \\\"fetch_live_submissions_feed\\\", \\\"fingerprint\\\": \\\"8c0c42d893173d3e\\\", \\\"last_error\\\": \\\"HTTP 429 Too Many Requests from submissions feed for tag='sentrychallenge' page=1 (retry_after=60s)\\\", \\\"guard_action\\\": \\\"Stopped duplicate failing retry; synthesize verdict using verified data.\\\"}\"}, {\"role\": \"tool\", \"content\": \"{\\\"decision\\\": \\\"GO\\\", \\\"per_winner_usd\\\": 1000.0, \\\"entry_cost_usd\\\": 0, \\\"estimated_hours\\\": 4.0, \\\"verdict\\\": \\\"HIGH_PRIORITY_BUILD\\\", \\\"rationale\\\": \\\"$3000 USD (3x$1000), $0 entry cost, solo-eligible in Vietnam, direct Sentry SDK GenAI span instrumentation fit.\\\"}\"}]", "gen_ai.output.messages": "{\"finish_reason\": \"stop\", \"final_verdict\": {\"decision\": \"GO\", \"per_winner_usd\": 1000.0, \"entry_cost_usd\": 0, \"estimated_hours\": 4.0, \"verdict\": \"HIGH_PRIORITY_BUILD\", \"rationale\": \"$3000 USD (3x$1000), $0 entry cost, solo-eligible in Vietnam, direct Sentry SDK GenAI span instrumentation fit.\"}}", "sentry.segment.id": "910598fb7d593361", "sentry.segment.name": "invoke_agent BountyTriageAgent (optimized)", "sentry.sdk.name": "sentry.python.fastapi", "sentry.sdk.version": "3.1.0", "process.runtime.name": "CPython", "process.runtime.version": "3.10.11", "server.address": "sentry-agent-guard-runner", "sentry.environment": "benchmark", "sentry.release": "sentry-agent-guard@0.1.0", "guard.estimated_cost_usd": 0.00205}}]}};
+
+    let activeView = "both";
+    let activeAttrFilter = "all";
+    let selectedRef = { mode: "optimized", index: 6 };
+    let replayTimer = null;
+
+    function pctDelta(before, after) {
+      if (!before) return "0.0%";
+      const d = ((after - before) / before) * 100;
+      return `${d >= 0 ? "+" : ""}${d.toFixed(1)}%`;
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function syntaxHighlightJson(obj) {
+      const json = JSON.stringify(obj, null, 2);
+      return escapeHtml(json).replace(
+        /("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g,
+        (match) => {
+          let cls = "json-num";
+          if (/^"/.test(match)) {
+            cls = /:$/.test(match) ? "json-key" : "json-str";
+          } else if (/true|false|null/.test(match)) {
+            cls = "json-bool";
+          }
+          return `<span class="${cls}">${match}</span>`;
+        }
+      );
+    }
+
+    function renderKpis() {
+      const b = CAPTURED_TRACES.buggy;
+      const o = CAPTURED_TRACES.optimized;
+      const cards = [
+        {
+          label: "Total Tokens",
+          before: b.total_tokens.toLocaleString(),
+          after: o.total_tokens.toLocaleString(),
+          delta: pctDelta(b.total_tokens, o.total_tokens),
+          info: false
+        },
+        {
+          label: "Input Tokens",
+          before: b.input_tokens.toLocaleString(),
+          after: o.input_tokens.toLocaleString(),
+          delta: pctDelta(b.input_tokens, o.input_tokens),
+          info: false
+        },
+        {
+          label: "Estimated Cost (gpt-4o)",
+          before: `$${b.estimated_cost_usd.toFixed(6)}`,
+          after: `$${o.estimated_cost_usd.toFixed(6)}`,
+          delta: pctDelta(b.estimated_cost_usd, o.estimated_cost_usd),
+          info: false
+        },
+        {
+          label: "End-to-End Latency",
+          before: `${b.duration_ms.toFixed(2)} ms`,
+          after: `${o.duration_ms.toFixed(2)} ms`,
+          delta: pctDelta(b.duration_ms, o.duration_ms),
+          info: false
+        },
+        {
+          label: "Bloat Spans (>=1500 in)",
+          before: String(b.token_bloat_spans),
+          after: String(o.token_bloat_spans),
+          delta: pctDelta(b.token_bloat_spans, o.token_bloat_spans),
+          info: false
+        },
+        {
+          label: "Attributed Tool Errors",
+          before: String(b.failed_tool_spans),
+          after: String(o.failed_tool_spans),
+          delta: `100% attributed (${o.circuit_breaker_trips} CB trip)`,
+          info: true
+        }
+      ];
+
+      document.getElementById("kpiGrid").innerHTML = cards.map((c) => `
+        <div class="kpi-card">
+          <div class="kpi-label">${escapeHtml(c.label)}</div>
+          <div class="kpi-values">
+            <span class="kpi-before">${escapeHtml(c.before)}</span>
+            <span class="kpi-arrow">&rarr;</span>
+            <span class="kpi-after">${escapeHtml(c.after)}</span>
+          </div>
+          <span class="kpi-delta ${c.info ? "info" : ""}">${escapeHtml(c.delta)}</span>
+        </div>
+      `).join("");
+    }
+
+    function getSpanVisualClass(sp) {
+      if (sp.is_segment) return { dot: "invoke", bar: "invoke" };
+      if (sp.op === "gen_ai.chat") {
+        const bloat = sp.flags.includes("TOKEN_BLOAT");
+        return { dot: bloat ? "tool" : "chat", bar: bloat ? "chat bloat" : "chat" };
+      }
+      if (sp.flags.includes("SPAN_ERROR")) return { dot: "error", bar: "tool err" };
+      if (sp.flags.includes("CIRCUIT_BREAKER")) return { dot: "guard", bar: "tool cb" };
+      if (sp.flags.includes("UNATTRIBUTED_ERR")) return { dot: "tool", bar: "tool unattr" };
+      return { dot: "guard", bar: "tool" };
+    }
+
+    function renderTracePanel(mode) {
+      const trace = CAPTURED_TRACES[mode];
+      const maxDur = Math.max(CAPTURED_TRACES.buggy.duration_ms, trace.duration_ms, 1);
+      const isBuggy = mode === "buggy";
+
+      const rowsHtml = trace.spans.map((sp, idx) => {
+        const isSel = selectedRef.mode === mode && selectedRef.index === idx;
+        const vis = getSpanVisualClass(sp);
+        const leftPct = Math.min(98, (sp.offset_ms / maxDur) * 100);
+        const widthPct = Math.max(0.6, Math.min(100 - leftPct, (sp.duration_ms / maxDur) * 100));
+        const tokText = sp.op === "gen_ai.chat"
+          ? `${sp.input_tokens.toLocaleString()} / ${sp.output_tokens}`
+          : "&mdash;";
+        const isBloat = sp.flags.includes("TOKEN_BLOAT");
+
+        const flagsHtml = sp.flags.map((f) =>
+          `<span class="flag-pill flag-${escapeHtml(f)}">${escapeHtml(f)}</span>`
+        ).join("");
+
+        return `
+          <div class="span-row ${isSel ? "selected" : ""}" data-mode="${mode}" data-idx="${idx}" role="button" tabindex="0">
+            <div class="span-name-cell">
+              <div class="span-title-line">
+                ${sp.is_segment ? "" : '<span class="indent-guide">&boxur;&ndash;</span>'}
+                <span class="op-dot ${vis.dot}"></span>
+                <span class="span-name" title="${escapeHtml(sp.name)}">${escapeHtml(sp.name)}</span>
+              </div>
+              <div class="span-sub-flags">
+                <span class="op-tag">${escapeHtml(sp.op)}</span>
+                ${flagsHtml}
+              </div>
+            </div>
+            <div class="timeline-track" title="offset ${sp.offset_ms.toFixed(2)} ms | dur ${sp.duration_ms.toFixed(2)} ms">
+              <div class="timeline-bar ${vis.bar}" style="left:${leftPct.toFixed(2)}%;width:${widthPct.toFixed(2)}%;"></div>
+            </div>
+            <div class="dur-cell">${sp.duration_ms.toFixed(2)} ms</div>
+            <div class="tok-cell ${isBloat ? "bloat" : ""}">${tokText}</div>
+          </div>
+        `;
+      }).join("");
+
+      return `
+        <div class="trace-panel ${mode}" data-panel="${mode}">
+          <div class="trace-header">
+            <div class="trace-title-row">
+              <span class="mode-tag ${mode}">${isBuggy ? "Before (Buggy)" : "After (Guarded)"}</span>
+              <span class="trace-conv">${escapeHtml(trace.conversation_id)}</span>
+            </div>
+            <div class="trace-meta">
+              <span>trace: <code>${escapeHtml(trace.trace_id.slice(0, 12))}&hellip;</code></span>
+              <span>spans: <strong>${trace.total_spans}</strong></span>
+              <span>tokens: <strong>${trace.total_tokens.toLocaleString()}</strong></span>
+              <span>cost: <strong>$${trace.estimated_cost_usd.toFixed(6)}</strong></span>
+              <span>wall: <strong>${trace.duration_ms.toFixed(2)} ms</strong></span>
+            </div>
+          </div>
+          <div class="waterfall-head">
+            <div>Span / Operation / Flags</div>
+            <div>Timeline (aligned to ${CAPTURED_TRACES.buggy.duration_ms.toFixed(0)} ms scale)</div>
+            <div style="text-align:right;">Dur</div>
+            <div style="text-align:right;">In / Out</div>
+          </div>
+          <div class="span-list" id="spanList-${mode}">
+            ${rowsHtml}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderWaterfalls() {
+      const container = document.getElementById("waterfallsContainer");
+      const modes = activeView === "both" ? ["buggy", "optimized"] : [activeView];
+      container.innerHTML = modes.map(renderTracePanel).join("");
+
+      container.querySelectorAll(".span-row").forEach((row) => {
+        const activate = () => {
+          selectedRef = { mode: row.dataset.mode, index: Number(row.dataset.idx) };
+          renderWaterfalls();
+          renderInspector();
+        };
+        row.addEventListener("click", activate);
+        row.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            activate();
+          }
+        });
+      });
+    }
+
+    function filterAttributes(attrs) {
+      if (activeAttrFilter === "all") return attrs;
+      const out = {};
+      for (const [k, v] of Object.entries(attrs)) {
+        if (activeAttrFilter === "gen_ai" && k.startsWith("gen_ai.")) out[k] = v;
+        else if (activeAttrFilter === "guard" && (k.startsWith("guard.") || k === "error.type")) out[k] = v;
+        else if (activeAttrFilter === "sentry" && k.startsWith("sentry.")) out[k] = v;
+      }
+      return out;
+    }
+
+    function renderInspector() {
+      const trace = CAPTURED_TRACES[selectedRef.mode];
+      const sp = trace && trace.spans[selectedRef.index];
+      if (!sp) return;
+
+      document.getElementById("inspTitle").textContent = sp.name;
+      document.getElementById("inspSub").textContent =
+        `${trace.conversation_id} • trace_id=${sp.trace_id} • span_id=${sp.span_id}`;
+
+      const costVal = sp.attributes["guard.estimated_cost_usd"];
+      const metaItems = [
+        ["sentry.op", sp.op],
+        ["status", sp.status],
+        ["duration_ms", `${sp.duration_ms.toFixed(2)} ms (offset +${sp.offset_ms.toFixed(2)} ms)`],
+        ["parent_span_id", sp.parent_span_id || "(root segment)"],
+        ["gen_ai.usage", sp.op === "gen_ai.chat" ? `in=${sp.input_tokens}, out=${sp.output_tokens}, total=${sp.total_tokens}` : "n/a (tool/root)"],
+        ["flags / cost", `${sp.flags.length ? sp.flags.join(", ") : "none"}${costVal !== undefined ? ` • $${Number(costVal).toFixed(6)}` : ""}`]
+      ];
+
+      document.getElementById("inspMeta").innerHTML = metaItems.map(([k, v]) => `
+        <div class="meta-kv">
+          <span class="meta-k">${escapeHtml(k)}</span>
+          <span class="meta-v">${escapeHtml(v)}</span>
+        </div>
+      `).join("");
+
+      const filtered = filterAttributes(sp.attributes);
+      document.getElementById("attrCount").textContent = `${Object.keys(filtered).length} keys`;
+      document.getElementById("inspJson").innerHTML = syntaxHighlightJson(filtered);
+    }
+
+    function renderTokenChart() {
+      const bChats = CAPTURED_TRACES.buggy.spans.filter((s) => s.op === "gen_ai.chat");
+      const oChats = CAPTURED_TRACES.optimized.spans.filter((s) => s.op === "gen_ai.chat");
+      const maxSteps = Math.max(bChats.length, oChats.length);
+      const maxTok = Math.max(...bChats.map((s) => s.input_tokens), 12000);
+
+      const W = 560;
+      const H = 210;
+      const pad = { top: 20, right: 24, bottom: 32, left: 52 };
+      const plotW = W - pad.left - pad.right;
+      const plotH = H - pad.top - pad.bottom;
+
+      const xPos = (i) => pad.left + (maxSteps > 1 ? (i / (maxSteps - 1)) * plotW : 0);
+      const yPos = (val) => pad.top + plotH - (val / maxTok) * plotH;
+
+      const bPts = bChats.map((s, i) => `${xPos(i).toFixed(1)},${yPos(s.input_tokens).toFixed(1)}`).join(" ");
+      const oPts = oChats.map((s, i) => `${xPos(i).toFixed(1)},${yPos(s.input_tokens).toFixed(1)}`).join(" ");
+
+      const gridVals = [0, 3000, 6000, 9000, 12000];
+      const grids = gridVals.map((v) => {
+        const y = yPos(v).toFixed(1);
+        return `
+          <line x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" stroke="#2c2642" stroke-dasharray="3 3" />
+          <text x="${pad.left - 8}" y="${Number(y) + 4}" text-anchor="end" fill="#7f7698" font-size="10" font-family="monospace">${v}</text>
+        `;
+      }).join("");
+
+      const thresholdY = yPos(1500).toFixed(1);
+      const xLabels = Array.from({ length: maxSteps }, (_, i) => `
+        <text x="${xPos(i).toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="#7f7698" font-size="10" font-family="monospace">T${i + 1}</text>
+      `).join("");
+
+      const bDots = bChats.map((s, i) => `
+        <circle cx="${xPos(i).toFixed(1)}" cy="${yPos(s.input_tokens).toFixed(1)}" r="3.5" fill="#ff5c7c">
+          <title>Buggy Turn ${i + 1}: ${s.input_tokens} input tokens</title>
+        </circle>
+      `).join("");
+
+      const oDots = oChats.map((s, i) => `
+        <circle cx="${xPos(i).toFixed(1)}" cy="${yPos(s.input_tokens).toFixed(1)}" r="3.8" fill="#2ed573">
+          <title>Guarded Turn ${i + 1}: ${s.input_tokens} input tokens</title>
+        </circle>
+      `).join("");
+
+      document.getElementById("tokenChart").innerHTML = `
+        <svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px;display:block;" role="img" aria-label="Input tokens per LLM turn">
+          ${grids}
+          <line x1="${pad.left}" y1="${thresholdY}" x2="${W - pad.right}" y2="${thresholdY}" stroke="#f5a623" stroke-width="1.2" stroke-dasharray="5 4" />
+          <text x="${W - pad.right}" y="${Number(thresholdY) - 5}" text-anchor="end" fill="#f5a623" font-size="10" font-family="monospace">TOKEN_BLOAT threshold (1,500)</text>
+          <polyline fill="none" stroke="#ff5c7c" stroke-width="2.5" points="${bPts}" />
+          <polyline fill="none" stroke="#2ed573" stroke-width="2.5" points="${oPts}" />
+          ${bDots}
+          ${oDots}
+          ${xLabels}
+          <circle cx="${pad.left + 12}" cy="12" r="4" fill="#ff5c7c" />
+          <text x="${pad.left + 21}" y="15" fill="#f4f2f9" font-size="11" font-family="sans-serif">Buggy (9 turns, 73,126 in)</text>
+          <circle cx="${pad.left + 190}" cy="12" r="4" fill="#2ed573" />
+          <text x="${pad.left + 199}" y="15" fill="#f4f2f9" font-size="11" font-family="sans-serif">Guarded (5 turns, 1,538 in)</text>
+        </svg>
+      `;
+    }
+
+    function runReplayAnimation() {
+      if (replayTimer) clearInterval(replayTimer);
+      const rows = Array.from(document.querySelectorAll(".span-row"));
+      rows.forEach((r) => r.classList.add("replay-dim"));
+      let step = 0;
+      const maxSteps = Math.max(
+        document.querySelectorAll('#spanList-buggy .span-row').length,
+        document.querySelectorAll('#spanList-optimized .span-row').length
+      );
+      replayTimer = setInterval(() => {
+        ["buggy", "optimized"].forEach((m) => {
+          const el = document.querySelector(`#spanList-${m} .span-row[data-idx="${step}"]`);
+          if (el) el.classList.remove("replay-dim");
+        });
+        step += 1;
+        if (step >= maxSteps) {
+          clearInterval(replayTimer);
+          replayTimer = null;
+        }
+      }, 140);
+    }
+
+    document.querySelectorAll('[data-view]').forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll('[data-view]').forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        activeView = btn.dataset.view;
+        if (activeView !== "both" && selectedRef.mode !== activeView) {
+          selectedRef = { mode: activeView, index: 0 };
+        }
+        renderWaterfalls();
+        renderInspector();
+      });
+    });
+
+    document.querySelectorAll('#attrFilterGroup [data-filter]').forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll('#attrFilterGroup [data-filter]').forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        activeAttrFilter = btn.dataset.filter;
+        renderInspector();
+      });
+    });
+
+    document.getElementById("replayBtn").addEventListener("click", runReplayAnimation);
+
+    document.getElementById("copyJsonBtn").addEventListener("click", async () => {
+      const sp = CAPTURED_TRACES[selectedRef.mode]?.spans[selectedRef.index];
+      if (!sp) return;
+      const text = JSON.stringify(filterAttributes(sp.attributes), null, 2);
+      await navigator.clipboard.writeText(text);
+      const btn = document.getElementById("copyJsonBtn");
+      btn.textContent = "Copied!";
+      setTimeout(() => { btn.textContent = "Copy JSON"; }, 1200);
+    });
+
+    document.getElementById("copyCliBtn").addEventListener("click", async () => {
+      const text = document.getElementById("cliBlock").textContent;
+      await navigator.clipboard.writeText(text);
+      const btn = document.getElementById("copyCliBtn");
+      btn.textContent = "Copied!";
+      setTimeout(() => { btn.textContent = "Copy CLI"; }, 1200);
+    });
+
+    renderKpis();
+    renderWaterfalls();
+    renderInspector();
+    renderTokenChart();
+  </script>
+</body>
+</html>
